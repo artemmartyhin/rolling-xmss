@@ -1,11 +1,11 @@
 # Static analysis
 
-Automated reports for the contracts under `src/accounts` and `src/libraries`. They are tool output, not
+Automated reports for the contracts under `src/accounts`, `src/libraries` and `src/interfaces`. They are tool output, not
 an audit: nobody has reviewed this code independently.
 
 | Tool | Version | Report | Open findings |
 |---|---|---|---|
-| Slither | 0.11.6 | [slither.md](slither.md) | 3 informational |
+| Slither | 0.11.6 | [slither.md](slither.md) | 4 informational |
 | Aderyn | 0.1.9 | [aderyn.md](aderyn.md) | 1 high (by design), 1 low |
 | `forge lint` | forge 1.8.1 | run locally | notes only |
 
@@ -16,8 +16,8 @@ a current version.
 Reproduce:
 
     slither . --filter-paths "lib/|test/|src/dojo/|bench/" --checklist > audits/slither.md
-    aderyn . -i src/accounts,src/libraries -o audits/aderyn.md
-    forge lint src/accounts src/libraries
+    aderyn . -i src/accounts,src/libraries,src/interfaces -o audits/aderyn.md
+    forge lint src/accounts src/libraries src/interfaces
 
 ## Triage
 
@@ -32,6 +32,9 @@ Reproduce:
 | Hot leaves could in principle reach the recovery range | review | `RollingAccount` rejects leaves at or above `RECOVERY_BASE` |
 | Tests derived the recovery tree from the hot secret seed, so the "cold" key was not cold | review | Separate secret seed for recovery in tests, a test that the hot secret cannot recover, requirement documented |
 | Plain import | forge lint | Named import |
+| EntryPoint address not checked for zero | Slither, forge lint | `InvalidEntryPoint` check in the constructor |
+| Ignored result of the prefund transfer flagged as a redundant statement | Slither | Explicit `pop(call(...))` with the reason next to it |
+| Literal `32` for the root field of the signature | Aderyn | Named constant |
 
 ### Accepted, with reasons
 

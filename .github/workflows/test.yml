@@ -24,7 +24,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
 
       - name: Check formatting
-        run: forge fmt --check src/libraries src/accounts test/unit test/utils bench/test
+        run: forge fmt --check src/libraries src/accounts src/interfaces test/unit test/integration test/utils bench/test
 
       - name: Test
         run: forge test -vv

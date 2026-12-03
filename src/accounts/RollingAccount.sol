@@ -115,11 +115,9 @@ contract RollingAccount {
                                  ERRORS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice The signature does not verify against the key in force for the digest being authorised.
+    /// @notice The signature does not verify against the key in force for the digest being authorised, or
+    ///         its leaf does not belong to the tree of the current transaction number.
     error BadSignature();
-
-    /// @notice The signing leaf does not belong to the tree of the current transaction number.
-    error WrongTree(uint32 leaf, uint64 nonce);
 
     /// @notice The recovery leaf was already used, or skipped by a later one.
     error RecoveryLeafSpent(uint32 leaf, uint32 next);
@@ -312,20 +310,31 @@ contract RollingAccount {
                                 INTERNAL
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev Check `sig` over `d` against the current tree, then hand ownership to `nextRoot`.
+    /// @dev Check `sig` over `d` against the current tree and, if it is valid, hand ownership to `nextRoot`.
+    ///      Changes nothing when it returns false.
+    /// @return ok Whether the signature was accepted.
     /// @return nonce Number of the transaction just authorised.
     /// @return leaf Global index of the one-time key that signed.
-    function _roll(bytes32 d, bytes32 nextRoot, bytes calldata sig) private returns (uint64 nonce, uint32 leaf) {
+    function _tryRoll(bytes32 d, bytes32 nextRoot, bytes calldata sig)
+        internal
+        returns (bool ok, uint64 nonce, uint32 leaf)
+    {
         uint256 s = _rootAndNonce;
-        bool ok;
         (ok, leaf) = TSXMSS.verify(pubSeed, height, bytes32(s), d, sig);
-        if (!ok) revert BadSignature();
         // forge-lint: disable-next-line(unsafe-typecast)
         nonce = uint64(s & NONCE_MASK);
-        // The root already binds the tree index (it is hashed into every node), so this cannot fail for
-        // a root that was built for tree `nonce`. It is kept as an explicit invariant, and it keeps hot
-        // leaves below RECOVERY_BASE: a 32-bit leaf of tree `nonce` exists only while nonce << height fits.
-        if (leaf >> height != nonce || leaf >= RECOVERY_BASE) revert WrongTree(leaf, nonce);
-        _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
+        // The root already binds the tree index (it is hashed into every node), so the second condition
+        // cannot fail for a root that was built for tree `nonce`. It is kept as an explicit invariant,
+        // and it keeps hot leaves below RECOVERY_BASE: a 32-bit leaf of tree `nonce` exists only while
+        // nonce << height fits.
+        ok = ok && leaf >> height == nonce && leaf < RECOVERY_BASE;
+        if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
+    }
+
+    /// @dev `_tryRoll` that reverts with BadSignature instead of returning false.
+    function _roll(bytes32 d, bytes32 nextRoot, bytes calldata sig) private returns (uint64 nonce, uint32 leaf) {
+        bool ok;
+        (ok, nonce, leaf) = _tryRoll(d, nextRoot, sig);
+        if (!ok) revert BadSignature();
     }
 }
