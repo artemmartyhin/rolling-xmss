@@ -26,11 +26,11 @@ Whole transaction (21,000 base and calldata included, empty inner call), `Rollin
 
 | Profile | Hash bytes | Signature | Gas |
 |---|---|---|---|
-| `l1`: NIST level 1 convention, as SLH-DSA-128 | 16 | 564 B | 70,183 |
-| `ef 12`: bounds of ePrint 2025/055, 2^12 one-time keys per seed | 24 | 914 B | 78,727 |
-| `ef 20`: same, 2^20 one-time keys per seed | 26 | 989 B | 79,962 |
+| `l1`: NIST level 1 convention, as SLH-DSA-128 | 16 | 564 B | 66,935 |
+| `ef 12`: bounds of ePrint 2025/055, 2^12 one-time keys per seed | 24 | 914 B | 75,100 |
+| `ef 20`: same, 2^20 one-time keys per seed | 26 | 989 B | 76,347 |
 
-Several calls can share one signature: `executeBatch` with two calls costs 78,243 gas, against 140,366
+Several calls can share one signature: `executeBatch` with two calls costs 75,031 gas, against 133,870
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
@@ -38,9 +38,9 @@ number of expected tries; a higher target means fewer chain steps on chain:
 
 | Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
 |---|---|---|
-| 2^12 (default) | 166 | 70,183 |
-| 2^16 | 145 | 67,705 |
-| 2^20 (about one second per signature on a laptop) | 128 | 65,687 |
+| 2^12 (default) | 166 | 66,935 |
+| 2^16 | 145 | 65,183 |
+| 2^20 (about one second per signature on a laptop) | 128 | 63,767 |
 
 The default stays at 2^12 until the question below about the target sum is answered.
 
@@ -48,16 +48,27 @@ Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `
 
 | What | Gas |
 |---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 74,636 |
-| `handleOps` with one user operation, empty inner call, steady state | 116,073 |
-| `handleOps`, first operation of an account, inner call writing storage | 195,362 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,412 |
+| `handleOps` with one user operation, empty inner call, steady state | 112,837 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,162 |
 
 On the live Sepolia network (2026-12-03, account `0x4381aa64C33df62B11ADAc71367a945B698b7F47`) a
 steady-state user operation cost 143,560 gas and the account's first one 339,410; Sepolia now prices
 state creation much higher than the local EVM used for the table above. Details and transaction hashes
 are in [docs/TESTNET.md](docs/TESTNET.md).
 
-Verification alone is 28k gas (31k with the conservative profiles). A comparison with other hash-based
+Under the gas rules of the Amsterdam upgrade (`FOUNDRY_PROFILE=amsterdam forge test`, the rules the live
+Sepolia network applies) a direct `execute` costs 69,435 and a steady-state `handleOps` 135,437. The
+account writes one existing storage slot per transaction and creates no state, so the upgrade's higher
+price for state creation barely touches it.
+
+The signer needs about 8,100 hashes per transaction with 4-leaf trees (`signer cost 2`): 2,055 to derive
+the next tree, 3,700 to find the randomizer, 2,400 to sign. A design with one tree of 1,024 leaves needs
+526,000 hashes before its first signature. At the roughly 5,800 hashes per second that the SPHINCS-
+project reports for a Ledger Nano S+, that is about 1.4 seconds per transaction against 90 seconds of
+key generation. This is an estimate from hash counts, not a measurement on a device.
+
+Verification alone is 25k gas (27.5k with the conservative profiles). A comparison with other hash-based
 verifiers, all measured in one stand, is in [bench/](bench/README.md).
 
 The two conventions disagree on how much to subtract for reduction loss. The `ef` profiles take the
@@ -118,6 +129,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. No EIP-8141 integration, no hardware signer.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.
-* Open questions about the parameters: whether a 128-bit message digest is enough when the randomizer is
-  a PRF of the secret seed, and whether the target sum (the largest one hit within 2^12 expected tries)
-  enters the security bound or only the signer's retry count.
+* Open question about the parameters: whether a 128-bit message digest is enough when the randomizer is
+  a PRF of the secret seed, or the 138-bit bound of ePrint 2025/055 applies.
+* The target sum: in the formulas of `b-wagn/hashsig-parameters` the number of signer tries enters only
+  the required length of the randomizer (`lower_bound_rand_len_target_sum`), not the message hash length.
+  The `ef` profiles lengthen the randomizer with `--tries` accordingly; `l1` keeps 16 bytes. Whether a
+  target sum far from the mean matters in any other way has not been checked against the paper itself.

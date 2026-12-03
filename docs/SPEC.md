@@ -47,9 +47,10 @@ is the node (height `h`, index `k`). Trees of one seed therefore never share a t
 `D = keccak256(tweak_msg | rho | msg)` where `msg` is 32 bytes. Digit `d_i`, `0 <= i < CHAINS`, is bits
 `[4i, 4i + 4)` of `D` counted from the most significant bit.
 
-A signature is valid only if `d_0 + ... + d_{CHAINS-1} == TARGET`. The signer derives candidates
-`rho = keccak256(skSeed | "ts-rho" | be32(leaf) | msg | be32(counter))[0..RHO_LEN]` for `counter = 0, 1, ...`
-and takes the first that satisfies the sum. `rho` must depend on the secret seed: with a public
+A signature is valid only if `d_0 + ... + d_{CHAINS-1} == TARGET`. The signer computes a base
+`keccak256(skSeed | "ts-rho" | be32(leaf) | msg)[0..RHO_LEN]`, tries `rho = base + counter` (as a
+big-endian integer of `RHO_LEN` bytes) for `counter = 0, 1, ...` and takes the first that satisfies the
+sum. That is one hash per try. How the signer finds `rho` is its own business: the verifier only checks the sum. `rho` must depend on the secret seed: with a public
 derivation an attacker who chooses messages could steer the digits.
 
 Two different digit strings with the same sum cannot dominate each other, so revealing chain `i` at
@@ -76,7 +77,10 @@ on the path from the leaf to the root (`N` bytes each). Length: `4 + RHO_LEN + N
 3. Climb `h` levels: at level `j`, the current node is the left input if bit `j - 1` of `leaf` is 0.
 4. Accept if the result equals the expected root.
 
-The verifier always performs `15 * CHAINS - TARGET` chain steps (166 for `l1`, 185 for `ef`).
+The verifier always performs `15 * CHAINS - TARGET` chain steps (166 for `l1`, 185 for `ef`). The Solidity
+verifier does not loop over them: the remaining step count of a chain, at most 15, is split into its
+bits, and each bit runs a straight-line block of 8, 4, 2 or 1 steps. That removes a comparison and two
+jumps per step and is where about a tenth of the verification gas went.
 
 ## What the scheme does not do
 

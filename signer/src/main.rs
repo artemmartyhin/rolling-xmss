@@ -8,6 +8,8 @@
 //!   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>       print TS-XMSS signature bytes (hex), see ts.rs
 //!   signer ts-vectors <out_dir>                                     write ts.json
 //!
+//!   signer cost <height> [samples]                                  count the hashes the signer needs per transaction
+//!
 //! Stateful wallet (wallet.rs). These are the commands to use for anything that touches a chain:
 //!   signer wallet-new <file> hot <height>                           new hot wallet with fresh random seeds
 //!   signer wallet-new <file> recovery <height> <pubSeed>            new recovery wallet: own secret, shared public seed
@@ -29,7 +31,14 @@ const LEN: usize = LEN1 + LEN2; // 67 chains
 
 type H = [u8; 32];
 
+/// Number of keccak256 calls made so far, for `signer cost`.
+static HASHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn hashes() -> u64 {
+    HASHES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn keccak(parts: &[&[u8]]) -> H {
+    HASHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut h = Keccak256::new();
     for p in parts {
         h.update(p);
@@ -339,6 +348,32 @@ fn main() {
                 eprintln!("error: {e}");
                 std::process::exit(1);
             }
+        }
+        Some("cost") => {
+            let h: u32 = a.get(2).map(|s| s.parse().unwrap()).unwrap_or(2);
+            let n: u32 = a.get(3).map(|s| s.parse().unwrap()).unwrap_or(50);
+            let sk = det("cost-sk", 0);
+            let ps = det_seed("cost-pub", 0);
+            let t0 = hashes();
+            ts::root(&sk, &ps, h, 0);
+            let tree = hashes() - t0;
+            let (mut grind, mut rest) = (0u64, 0u64);
+            for i in 0..n {
+                let msg = det("cost-msg", i);
+                let a0 = hashes();
+                let (rho, _) = ts::find_rho(&sk, &ps, i << h, &msg, 0);
+                let a1 = hashes();
+                ts::sign_with_rho(&sk, &ps, h, i << h, &msg, &rho);
+                grind += a1 - a0;
+                rest += hashes() - a1;
+            }
+            let (grind, rest) = (grind / n as u64, rest / n as u64);
+            println!("profile {}, tree height {} ({} one-time keys per tree), averaged over {} signatures", ts::PROFILE, h, 1u32 << h, n);
+            println!("build one tree (the next root, or the current tree if it is not cached): {tree} hashes");
+            println!("grind the randomizer until the digits hit the target sum:                {grind} hashes");
+            println!("sign, including rebuilding the current tree for the authentication path:  {rest} hashes");
+            println!("per transaction, nothing cached (next root + grind + sign):               {} hashes", tree + grind + rest);
+            println!("per transaction, current tree cached from the previous transaction:       {} hashes", tree + grind + rest - tree);
         }
         Some("ts-vectors") => ts_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
         Some("ts-root") => {

@@ -40,7 +40,7 @@ contract EntryPointIntegrationTest is SignerTest {
         op.sender = address(acct);
         op.nonce = EP.getNonce(address(acct), 0);
         op.callData = callData;
-        op.accountGasLimits = bytes32((uint256(150_000) << 128) | 100_000); // verification | call
+        op.accountGasLimits = bytes32((uint256(1_500_000) << 128) | 300_000); // verification | call, sized for Amsterdam pricing
         op.preVerificationGas = 50_000;
         op.gasFees = bytes32((uint256(1 gwei) << 128) | (maxFeeGwei * 1 gwei)); // priority | max
     }

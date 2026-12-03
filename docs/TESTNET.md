@@ -23,7 +23,7 @@ Three things went wrong on the way and are worth knowing:
   costs 1,567,398 gas on an anvil fork and about 11 million on the live network, and the first user
   operation 176,393 against 339,410. `forge script` estimates gas with local rules, so the first attempt
   ran out of gas. Pass `--gas-estimate-multiplier` as shown below. A steady-state operation, which creates
-  no new state, is 143,560 live against 116,073 in the local tests.
+  no new state, is 143,560 live against 112,837 in the local tests.
 * **150k of verification gas was not enough for the first operation.** The EntryPoint answered
   "AA21 didn't pay prefund": depositing the prefund creates a storage record, which did not fit. The
   script now sets 1,500,000; unused gas is not charged.

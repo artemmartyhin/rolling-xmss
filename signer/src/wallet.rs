@@ -35,6 +35,11 @@ pub struct Wallet {
     /// Messages already signed, as hex. hot: for transaction `nonce`, position = leaf offset in the tree.
     /// recovery: all of them, position = leaf offset from RECOVERY_BASE.
     pub signed: Vec<String>,
+    /// Randomizer used for each entry of `signed`. Signing a message again must reproduce the very same
+    /// signature: the same leaf with another randomizer would be a second, different one-time signature.
+    /// So the randomizer is stored, not recomputed, and survives changes in how the signer searches for it.
+    #[serde(default)]
+    pub rhos: Vec<String>,
 }
 
 fn hx(b: &[u8]) -> String {
@@ -62,6 +67,7 @@ impl Wallet {
             height,
             nonce: 0,
             signed: vec![],
+            rhos: vec![],
         })
     }
 
@@ -100,20 +106,17 @@ impl Wallet {
         Ok(ts::root(&self.sk()?, &self.seed()?, self.height, t))
     }
 
-    /// Decide which leaf signs `msg` and record it. Returns (leaf, state changed).
-    /// `chain_nonce` is the account's on-chain transaction number (ignored for a recovery wallet).
-    fn reserve(&mut self, chain_nonce: u64, msg: &H) -> Result<(u32, bool), String> {
+    /// Position of `msg` among the messages already signed with the current key set, if any.
+    fn position(&self, msg: &H) -> Option<usize> {
         let m = hx(msg);
-        let capacity = 1usize << self.height;
+        self.signed.iter().position(|x| *x == m)
+    }
+
+    /// Bring a hot wallet in line with the chain: a landed transaction kills its tree.
+    /// Returns whether the state changed.
+    fn sync(&mut self, chain_nonce: u64) -> Result<bool, String> {
         if self.kind == "recovery" {
-            if let Some(k) = self.signed.iter().position(|x| *x == m) {
-                return Ok((RECOVERY_BASE + k as u32, false));
-            }
-            if self.signed.len() >= capacity {
-                return Err("the recovery tree is used up".into());
-            }
-            self.signed.push(m);
-            return Ok((RECOVERY_BASE + self.signed.len() as u32 - 1, true));
+            return Ok(false);
         }
         if chain_nonce < self.nonce {
             return Err(format!(
@@ -121,38 +124,63 @@ impl Wallet {
                 self.nonce
             ));
         }
-        let mut changed = false;
-        if chain_nonce > self.nonce {
-            // a transaction landed: its tree is dead, start on the next one
-            self.nonce = chain_nonce;
-            self.signed.clear();
-            changed = true;
-        }
-        if (self.nonce + 1) << self.height > RECOVERY_BASE as u64 {
+        if (chain_nonce + 1) << self.height > RECOVERY_BASE as u64 {
             return Err("hot leaf space exhausted".into());
         }
-        let base = (self.nonce << self.height) as u32;
-        if let Some(k) = self.signed.iter().position(|x| *x == m) {
-            return Ok((base + k as u32, changed));
+        if chain_nonce > self.nonce {
+            self.nonce = chain_nonce;
+            self.signed.clear();
+            self.rhos.clear();
+            return Ok(true);
         }
-        if self.signed.len() >= capacity {
-            return Err(format!(
-                "all {capacity} one-time keys for transaction {} have signed different messages. \
-                 Send one of those, or use the recovery wallet",
-                self.nonce
-            ));
-        }
-        self.signed.push(m);
-        Ok((base + self.signed.len() as u32 - 1, true))
+        Ok(false)
     }
 
-    /// Sign `msg`. The wallet file at `path` is updated and flushed before the signature is computed.
+    fn base(&self) -> u32 {
+        if self.kind == "recovery" {
+            RECOVERY_BASE
+        } else {
+            (self.nonce << self.height) as u32
+        }
+    }
+
+    /// Sign `msg`. `chain_nonce` is the account's on-chain transaction number (ignored for a recovery
+    /// wallet). The leaf and the randomizer are written to `path` and flushed before the signature is
+    /// computed; asking again for the same message reproduces the same signature and spends nothing.
     pub fn sign(&mut self, path: &Path, chain_nonce: u64, msg: &H) -> Result<Vec<u8>, String> {
-        let (leaf, changed) = self.reserve(chain_nonce, msg)?;
+        let mut changed = self.sync(chain_nonce)?;
+        let (sk, seed) = (self.sk()?, self.seed()?);
+        let (leaf, rho) = match self.position(msg) {
+            Some(k) => {
+                let rho = self.rhos.get(k).ok_or(
+                    "this message was signed by an older signer that did not record its randomizer;                      signing it again could reuse a one-time key with a different signature. Refusing",
+                )?;
+                (self.base() + k as u32, unhex::<{ ts::RHO_LEN }>(rho)?)
+            }
+            None => {
+                let capacity = 1usize << self.height;
+                if self.signed.len() >= capacity {
+                    return Err(if self.kind == "recovery" {
+                        "the recovery tree is used up".to_string()
+                    } else {
+                        format!(
+                            "all {capacity} one-time keys for transaction {} have signed different messages.                              Send one of those, or use the recovery wallet",
+                            self.nonce
+                        )
+                    });
+                }
+                let leaf = self.base() + self.signed.len() as u32;
+                let (rho, _) = ts::find_rho(&sk, &seed, leaf, msg, 0);
+                self.signed.push(hx(msg));
+                self.rhos.push(hx(&rho));
+                changed = true;
+                (leaf, rho)
+            }
+        };
         if changed {
             self.save(path)?;
         }
-        Ok(ts::sign(&self.sk()?, &self.seed()?, self.height, leaf, msg))
+        Ok(ts::sign_with_rho(&sk, &seed, self.height, leaf, msg, &rho))
     }
 }
 
@@ -189,6 +217,22 @@ mod tests {
         let b = w.sign(&p, 0, &msg(1)).unwrap();
         assert_eq!(a, b);
         assert_eq!(w.signed.len(), 1);
+    }
+
+    #[test]
+    fn a_resigned_message_uses_the_recorded_randomizer() {
+        let p = tmp("rho");
+        let mut w = hot(2);
+        let a = w.sign(&p, 0, &msg(1)).unwrap();
+        // Pretend the signer's search changed: any other valid randomizer must not be used on re-sign.
+        let (other, _) = ts::find_rho(&[7; 32], &[9; ts::SEED_LEN], 0, &msg(1), 100_000);
+        assert_ne!(hx(&other), w.rhos[0]);
+        assert_eq!(w.sign(&p, 0, &msg(1)).unwrap(), a);
+        // An entry without a recorded randomizer (older wallet file) is refused, not guessed.
+        w.rhos.clear();
+        assert!(w.sign(&p, 0, &msg(1)).is_err());
+        // ... while a new message still gets the next leaf
+        assert_eq!(leaf_of(&w.sign(&p, 1, &msg(2)).unwrap()), 4);
     }
 
     #[test]

@@ -22,3 +22,8 @@ number_underscore = "preserve"
 # The exercises under src/dojo are kept as written; tests may use cheatcodes and several contracts per file.
 exclude_lints = ["unsafe-cheatcode", "multi-contract-file", "screaming-snake-case-immutable"]
 ignore = ["src/dojo/**", "test/dojo/**"]
+
+# Gas rules of the Amsterdam upgrade (live on Sepolia since 2026): state creation costs far more.
+# FOUNDRY_PROFILE=amsterdam forge test
+[profile.amsterdam]
+evm_version = "amsterdam"

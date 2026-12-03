@@ -4,7 +4,8 @@ pragma solidity 0.8.28;
 import {
     TS_A_SHIFT,
     TS_B_SHIFT,
-    TS_CHAINS,
+    TS_B_UNIT,
+    TS_CHAINS_LEN,
     TS_CHAINS_OFF,
     TS_CHAIN_IN,
     TS_LEAF_LEN,
@@ -82,25 +83,93 @@ library TSXMSS {
         assembly ("memory-safe") {
             // Values live in the high N bytes of a word. Nothing below is masked on purpose:
             // every keccak256 length is chosen so that the low parts are never hashed.
-            // Memory: m = tweak word, m+32 = hash payload, m+96 = leaf tweak, m+128 = chain ends.
+            // Memory: m = tweak word and m+32 = payload for the message and node hashes, m+96 = leaf tweak,
+            // m+128 = chain ends. The chain hashes use the scratch space instead.
 
-            /// Finish all chains, write their ends at m+128, return the digit sum.
-            function walk(m, tw, dg, src) -> sum {
-                let pStep := add(m, TS_STEP_BYTE)
-                let p32 := add(m, 32)
-                let out := add(m, 128)
-                for { let i := 0 } lt(i, TS_CHAINS) { i := add(i, 1) } {
-                    let d := and(shr(sub(TS_TOP_SHIFT, mul(TS_LOGW, i)), dg), TS_WMAX)
+            /// Finish all chains, write their ends at `out`, return the digit sum.
+            /// The chain hash input (tweak word, then the value) lives in the scratch space at 0x00..0x40:
+            /// constant addresses keep the hot loop free of stack shuffling.
+            function walk(out, tw, dg, src) -> sum {
+                for { let end := add(src, TS_CHAINS_LEN) } lt(src, end) { src := add(src, TS_N) } {
+                    let d := shr(TS_TOP_SHIFT, dg) // next digit: the top bits of what is left of the digest
+                    dg := shl(TS_LOGW, dg)
                     sum := add(sum, d)
-                    mstore(m, or(tw, shl(TS_B_SHIFT, i)))
+                    mstore(0x00, tw) // chain index in place, step byte zero
+                    tw := add(tw, TS_B_UNIT)
                     let x := calldataload(src)
-                    for {} lt(d, TS_WMAX) { d := add(d, 1) } {
-                        mstore8(pStep, d)
-                        mstore(p32, x)
-                        x := keccak256(m, TS_CHAIN_IN)
+                    // The chain has r = WMAX - d steps left, at most 15. A loop would pay for a comparison
+                    // and two jumps on every step; instead r is split into its bits and each bit runs a
+                    // straight-line block of 8, 4, 2 or 1 steps. d is the position of the next step.
+                    let r := sub(TS_WMAX, d)
+                    if and(r, 8) {
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                    }
+                    if and(r, 4) {
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                    }
+                    if and(r, 2) {
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
+                    }
+                    if and(r, 1) {
+                        mstore8(TS_STEP_BYTE, d)
+                        mstore(0x20, x)
+                        x := keccak256(0x00, TS_CHAIN_IN)
+                        d := add(d, 1)
                     }
                     mstore(out, x)
-                    src := add(src, TS_N)
                     out := add(out, TS_N)
                 }
             }
@@ -139,7 +208,8 @@ library TSXMSS {
                 mstore(add(m, 32), calldataload(add(sig.offset, 4)))
                 mstore(add(m, TS_MSG_OFF), msgHash)
 
-                let sum := walk(m, or(seed, leafBits), keccak256(m, TS_MSG_LEN), add(sig.offset, TS_CHAINS_OFF))
+                let sum :=
+                    walk(add(m, 128), or(seed, leafBits), keccak256(m, TS_MSG_LEN), add(sig.offset, TS_CHAINS_OFF))
 
                 // leaf = H(tweak1 ‖ chain ends)
                 mstore(add(m, 96), or(seed, or(TS_TYPE_LEAF, leafBits)))

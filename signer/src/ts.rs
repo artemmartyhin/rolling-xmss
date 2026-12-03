@@ -70,15 +70,35 @@ pub fn digits(ps: &Seed, leaf: u32, rho: &Rho, msg: &H) -> [u8; CHAINS] {
 pub fn digit_sum(d: &[u8; CHAINS]) -> u32 {
     d.iter().map(|&x| x as u32).sum()
 }
-/// Randomizer candidates are a PRF of the secret seed, so an attacker who picks the message cannot predict rho.
-pub fn rho_candidate(sk: &H, leaf: u32, msg: &H, ctr: u32) -> Rho {
-    keccak(&[sk, b"ts-rho", &be32(leaf), msg, &be32(ctr)])[..RHO_LEN].try_into().unwrap()
+/// Starting point of the randomizer search: a PRF of the secret seed, so an attacker who picks the
+/// message cannot predict rho.
+fn rho_base(sk: &H, leaf: u32, msg: &H) -> Rho {
+    keccak(&[sk, b"ts-rho", &be32(leaf), msg])[..RHO_LEN].try_into().unwrap()
 }
-/// First randomizer (from `from` on) whose digits hit the target sum.
+/// Candidate number `ctr`: the base plus `ctr`, as a big-endian integer of RHO_LEN bytes. The whole base
+/// is secret, and stepping it costs no hash, so the search spends one hash per try.
+fn rho_step(base: &Rho, ctr: u32) -> Rho {
+    let mut r = *base;
+    let mut carry = ctr as u64;
+    for b in r.iter_mut().rev() {
+        let v = *b as u64 + (carry & 0xff);
+        *b = v as u8;
+        carry = (carry >> 8) + (v >> 8);
+        if carry == 0 {
+            break;
+        }
+    }
+    r
+}
+pub fn rho_candidate(sk: &H, leaf: u32, msg: &H, ctr: u32) -> Rho {
+    rho_step(&rho_base(sk, leaf, msg), ctr)
+}
+/// First randomizer (from candidate `from` on) whose digits hit the target sum.
 pub fn find_rho(sk: &H, ps: &Seed, leaf: u32, msg: &H, from: u32) -> (Rho, u32) {
+    let base = rho_base(sk, leaf, msg);
     let mut ctr = from;
     loop {
-        let rho = rho_candidate(sk, leaf, msg, ctr);
+        let rho = rho_step(&base, ctr);
         if digit_sum(&digits(ps, leaf, &rho, msg)) == TARGET {
             return (rho, ctr);
         }
