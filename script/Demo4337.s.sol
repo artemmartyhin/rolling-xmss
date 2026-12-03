@@ -20,12 +20,23 @@ interface IEntryPoint {
 ///      Environment:
 ///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2`
 ///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery 3 <pubSeed>`
+///        ACCOUNT          optional: an account deployed by an earlier run. Skips deployment and funding and
+///                         only sends a user operation, signed for the account's current transaction number.
 contract Demo4337 is Script {
     IEntryPoint internal constant EP = IEntryPoint(0x0000000071727De22E5E9d8BAf0edAc6f37da032);
     string internal constant SIGNER = "signer/target/release/signer";
     uint256 internal constant HEIGHT = 2;
     uint256 internal constant RECOVERY_HEIGHT = 3;
     uint256 internal constant FUNDING = 0.02 ether;
+
+    // Gas limits of the user operation. They are generous on purpose: on networks that price state
+    // creation high (Sepolia after its 2026 upgrade), the first operation of an account creates its
+    // deposit and nonce records in the EntryPoint, and 150k of verification gas is not enough for that
+    // ("AA21 didn't pay prefund"). Unused gas is not charged.
+    uint256 internal constant VERIFICATION_GAS = 1_500_000;
+    uint256 internal constant CALL_GAS = 300_000;
+    uint256 internal constant PRE_VERIFICATION_GAS = 100_000;
+    uint256 internal constant MAX_FEE = 1 gwei;
 
     function _signer2(string memory cmd, string memory file) internal returns (bytes memory) {
         string[] memory a = new string[](3);
@@ -63,12 +74,14 @@ contract Demo4337 is Script {
         bytes32 root0 = bytes32(_signer3("wallet-root", hot, "0"));
         bytes32 recoveryRoot = bytes32(_signer2("wallet-root", cold));
 
-        vm.startBroadcast();
-        RollingAccount4337 acct =
-            new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryRoot, RECOVERY_HEIGHT, address(EP));
-        (bool funded,) = address(acct).call{value: FUNDING}("");
-        require(funded, "funding failed");
-        vm.stopBroadcast();
+        RollingAccount4337 acct = RollingAccount4337(payable(vm.envOr("ACCOUNT", address(0))));
+        if (address(acct) == address(0)) {
+            vm.startBroadcast();
+            acct = new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryRoot, RECOVERY_HEIGHT, address(EP));
+            (bool funded,) = address(acct).call{value: FUNDING}("");
+            require(funded, "funding failed");
+            vm.stopBroadcast();
+        }
         console.log("account", address(acct));
 
         // One user operation: the account sends 1 wei to the broadcaster.
@@ -77,9 +90,9 @@ contract Demo4337 is Script {
         ops[0].sender = address(acct);
         ops[0].nonce = EP.getNonce(address(acct), 0);
         ops[0].callData = abi.encodeCall(RollingAccount4337.executeFromEntryPoint, (msg.sender, 1, ""));
-        ops[0].accountGasLimits = bytes32((uint256(150_000) << 128) | 100_000); // verification | call
-        ops[0].preVerificationGas = 50_000;
-        ops[0].gasFees = bytes32((uint256(1 gwei) << 128) | 20 gwei); // priority | max
+        ops[0].accountGasLimits = bytes32((VERIFICATION_GAS << 128) | CALL_GAS); // verification | call
+        ops[0].preVerificationGas = PRE_VERIFICATION_GAS;
+        ops[0].gasFees = bytes32((MAX_FEE << 128) | MAX_FEE); // priority | max
 
         bytes32 nextRoot = bytes32(_signer3("wallet-root", hot, vm.toString(uint256(nonce) + 1)));
         bytes32 digest = acct.userOpDigest(EP.getUserOpHash(ops[0]), nextRoot);
