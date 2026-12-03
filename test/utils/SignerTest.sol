@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {TSXMSS} from "src/libraries/TSXMSS.sol";
+
+/// @title SignerTest
+/// @notice Base for tests that need real signatures: calls the Rust signer through FFI.
+/// @dev Build the signer first: `cd signer && cargo build --release`.
+abstract contract SignerTest is Test {
+    string internal constant SIGNER = "signer/target/release/signer";
+    bytes32 internal constant SK = keccak256("dojo-sk");
+    bytes32 internal constant PS = keccak256("dojo-pub");
+
+    /// @dev The first SEED_LEN bytes of PS, as the signer CLI expects them.
+    function _seed() internal pure returns (bytes memory b) {
+        b = new bytes(TSXMSS.SEED_LEN);
+        for (uint256 i = 0; i < b.length; i++) {
+            b[i] = PS[i];
+        }
+    }
+
+    /// @dev `signer <cmd> SK <pubSeed> <h> <x> [msgHash]`, returns what the signer printed.
+    function _signer(string memory cmd, bytes memory pubSeed, uint256 h, uint256 x, bytes32 msgHash, bool withMsg)
+        internal
+        returns (bytes memory)
+    {
+        string[] memory a = new string[](withMsg ? 7 : 6);
+        a[0] = SIGNER;
+        a[1] = cmd;
+        a[2] = vm.toString(SK);
+        a[3] = vm.toString(pubSeed);
+        a[4] = vm.toString(h);
+        a[5] = vm.toString(x);
+        if (withMsg) a[6] = vm.toString(msgHash);
+        return vm.ffi(a);
+    }
+
+    /// @dev Root of TS-XMSS tree number `tree` of height `h`, left-aligned.
+    function _tsRoot(uint256 h, uint256 tree) internal returns (bytes32) {
+        return bytes32(_signer("ts-root", _seed(), h, tree, 0, false));
+    }
+
+    /// @dev TS-XMSS signature of `msgHash` with global leaf index `leaf`, tree height `h`.
+    function _tsSign(uint256 h, uint256 leaf, bytes32 msgHash) internal returns (bytes memory) {
+        return _signer("ts-sign", _seed(), h, leaf, msgHash, true);
+    }
+
+    /// @dev Gas of the last top-level call as a whole transaction (21000 base and calldata included;
+    ///      forge isolates top-level calls). Second word of vm.lastCallGas(), decoded by hand.
+    function _lastTxGas() internal view returns (uint256 used) {
+        (bool ok, bytes memory r) = address(vm).staticcall(abi.encodeWithSignature("lastCallGas()"));
+        require(ok && r.length >= 64, "lastCallGas");
+        assembly ("memory-safe") {
+            used := mload(add(r, 64))
+        }
+    }
+
+    /// @dev Standard calldata price: 4 gas per zero byte, 16 per non-zero byte.
+    function _calldataGas(bytes memory cd) internal pure returns (uint256 g) {
+        for (uint256 i = 0; i < cd.length; i++) {
+            g += cd[i] == 0 ? 4 : 16;
+        }
+    }
+}

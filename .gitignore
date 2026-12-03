@@ -1,0 +1,12 @@
+out/
+cache/
+signer/target/
+broadcast/
+.env
+.vscode/
+
+# draft of a forum post, kept local until it is posted
+docs/ethresearch_draft.md
+
+# the original exercise notes (Russian), kept local
+docs/dojo/

@@ -1,0 +1,22 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+solc = "0.8.28"
+optimizer = true
+optimizer_runs = 10_000
+fs_permissions = [{ access = "read", path = "./test/vectors" }]
+ffi = true
+gas_reports = ["WOTSPlus", "XMSS", "PQAccount"]
+
+[fmt]
+line_length = 120
+bracket_spacing = false
+int_types = "long"
+quote_style = "double"
+number_underscore = "preserve"
+
+[lint]
+# The exercises under src/dojo are kept as written; tests may use cheatcodes and several contracts per file.
+exclude_lints = ["unsafe-cheatcode", "multi-contract-file", "screaming-snake-case-immutable"]
+ignore = ["src/dojo/**", "test/dojo/**"]

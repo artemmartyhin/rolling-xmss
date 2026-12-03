@@ -1,0 +1,30 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the signer and run its self-test
+        working-directory: signer
+        run: |
+          cargo build --release
+          ./target/release/signer selftest
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Check formatting
+        run: forge fmt --check src/libraries src/accounts test/unit test/utils bench/test
+
+      - name: Test
+        run: forge test -vv

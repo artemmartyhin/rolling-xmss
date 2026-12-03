@@ -1,0 +1,26 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = []
+solc = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+ffi = false
+allow_paths = [".."]
+fs_permissions = [
+    { access = "read", path = "../test/vectors" },
+    { access = "read", path = "./vendor/SPHINCS-/test/fixtures" },
+    { access = "read", path = "./vendor/NiceTry/test/vectors" },
+]
+remappings = [
+    "forge-std/=../lib/forge-std/src/",
+    "ours/=../src/",
+    "qvault/=vendor/qvault/contracts/",
+    "quanta/=vendor/quanta/src/",
+    "sphincs/=vendor/SPHINCS-/src/keccak/",
+    "nicetry/=vendor/NiceTry/src/",
+]

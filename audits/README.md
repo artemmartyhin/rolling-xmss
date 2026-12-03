@@ -1,0 +1,53 @@
+# Static analysis
+
+Automated reports for the contracts under `src/accounts` and `src/libraries`. They are tool output, not
+an audit: nobody has reviewed this code independently.
+
+| Tool | Version | Report | Open findings |
+|---|---|---|---|
+| Slither | 0.11.6 | [slither.md](slither.md) | 3 informational |
+| Aderyn | 0.1.9 | [aderyn.md](aderyn.md) | 1 high (by design), 1 low |
+| `forge lint` | forge 1.8.1 | run locally | notes only |
+
+Aderyn 0.1.9 is an old release. Newer ones could not be installed for this run (the crate is yanked
+from crates.io and the latest GitHub releases carry no binaries), so its report should be repeated with
+a current version.
+
+Reproduce:
+
+    slither . --filter-paths "lib/|test/|src/dojo/|bench/" --checklist > audits/slither.md
+    aderyn . -i src/accounts,src/libraries -o audits/aderyn.md
+    forge lint src/accounts src/libraries
+
+## Triage
+
+### Fixed
+
+| Finding | Tool | What was done |
+|---|---|---|
+| Shift of a literal in assembly (`shl(shift, 3)`) reported as an inverted shift | Slither, forge lint | The tweak type words are now precomputed constants; no literal is shifted any more |
+| Floating pragma | Aderyn | Pinned to `0.8.28` |
+| `require` with string messages | forge lint | Custom errors everywhere |
+| Narrowing cast could wrap in `TreeAccount.rotate` when the leaf space ends | forge lint | Explicit `LeafSpaceExhausted` check before the cast |
+| Hot leaves could in principle reach the recovery range | review | `RollingAccount` rejects leaves at or above `RECOVERY_BASE` |
+| Plain import | forge lint | Named import |
+
+### Accepted, with reasons
+
+| Finding | Tool | Why it stands |
+|---|---|---|
+| ETH is sent to an arbitrary destination; `execute` has no `msg.sender` check (Aderyn H-1) | Aderyn, Slither, forge lint | This is what an account does. Authorisation is the signature, which covers the callee, the value, the calldata, the chain, the account and the nonce. Anyone may relay |
+| Low-level call | Slither, forge lint | Needed to call an arbitrary callee and return its result without reverting |
+| No zero-address check on `to` | Slither, forge lint | The owner chooses the callee; a check would only restrict them |
+| Event emitted after the external call | Slither, forge lint | The event reports whether the call succeeded. State is final before the call, so re-entry cannot reuse the signature |
+| Events could index more fields (Aderyn L-1) | Aderyn | `nonce`/`leaf` and `to` are indexed; the rest is not worth a topic |
+| Assembly usage | Slither, forge lint | The verifier is written in Yul on purpose; it is the reason verification costs 28k gas. Blocks are marked memory-safe |
+| Casts that narrow a packed word | forge lint | Each is a field extraction from the packed state slot; the reasoning is next to each cast |
+| `keccak256(abi.encode(...))` could be assembly | forge lint | A few hundred gas, not worth the loss of readability in the digest functions |
+
+### What these tools cannot see
+
+* Whether the parameter set gives the claimed security level. See the open questions in the main README.
+* One-time use. The contracts reject a leaf they have already accepted, but a signer that signs two
+  different messages with one leaf has leaked key material before any contract sees it.
+* The Rust signer, the parameter generator and the test vectors.

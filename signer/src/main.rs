@@ -1,0 +1,328 @@
+//! Reference signer for the pq-dojo exercises: WOTS+ (one-time) and XMSS (many-time) built from keccak256 only.
+//! This side is GIVEN. The Solidity verifiers are the exercises.
+//!
+//!   signer vectors <out_dir>                          write test/vectors/wots.json + xmss.json
+//!   signer root  <skSeed> <pubSeed> <height>          print XMSS root
+//!   signer sign  <skSeed> <pubSeed> <height> <leaf> <msg32>   print XMSS signature bytes (hex)
+//!   signer ts-root <skSeed> <pubSeed> <height> <tree>              print TS-XMSS root (N bytes) of tree k
+//!   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>       print TS-XMSS signature bytes (hex), see ts.rs
+//!   signer ts-vectors <out_dir>                                     write ts.json
+mod ts;
+mod ts_params;
+use serde::Serialize;
+use sha3::{Digest, Keccak256};
+use std::fmt::Write as _;
+
+const W: u32 = 16; // Winternitz parameter: each chain encodes one nibble (0..15)
+const LEN1: usize = 64; // 256-bit message = 64 nibbles
+const LEN2: usize = 3; // checksum ≤ 64*15 = 960 < 16^3
+const LEN: usize = LEN1 + LEN2; // 67 chains
+
+type H = [u8; 32];
+
+fn keccak(parts: &[&[u8]]) -> H {
+    let mut h = Keccak256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().into()
+}
+fn be32(x: u32) -> [u8; 4] {
+    x.to_be_bytes()
+}
+
+/// Tweakable hash: T(pubSeed, leaf, chain, step, x) = keccak256(pubSeed ‖ leaf ‖ chain ‖ step ‖ x), all u32 big-endian.
+fn t(pub_seed: &H, leaf: u32, chain: u32, step: u32, x: &H) -> H {
+    keccak(&[pub_seed, &be32(leaf), &be32(chain), &be32(step), x])
+}
+/// Walk a chain `steps` times starting at position `start`.
+fn chain(pub_seed: &H, leaf: u32, chain_idx: u32, start: u32, steps: u32, mut x: H) -> H {
+    for j in start..start + steps {
+        x = t(pub_seed, leaf, chain_idx, j, &x);
+    }
+    x
+}
+fn sk_i(sk_seed: &H, leaf: u32, i: u32) -> H {
+    keccak(&[sk_seed, &be32(leaf), &be32(i)])
+}
+/// Message → 67 base-16 digits: 64 nibbles (high nibble first) + 3-nibble checksum Σ(15−d_i), big-endian.
+fn digits(msg: &H) -> [u8; LEN] {
+    let mut d = [0u8; LEN];
+    for (i, b) in msg.iter().enumerate() {
+        d[2 * i] = b >> 4;
+        d[2 * i + 1] = b & 15;
+    }
+    let csum: u32 = d[..LEN1].iter().map(|&x| (W - 1) - x as u32).sum();
+    d[LEN1] = ((csum >> 8) & 15) as u8;
+    d[LEN1 + 1] = ((csum >> 4) & 15) as u8;
+    d[LEN1 + 2] = (csum & 15) as u8;
+    d
+}
+fn wots_pk(sk_seed: &H, pub_seed: &H, leaf: u32) -> Vec<H> {
+    (0..LEN as u32).map(|i| chain(pub_seed, leaf, i, 0, W - 1, sk_i(sk_seed, leaf, i))).collect()
+}
+/// Compressed public key: keccak256(pubSeed ‖ leaf ‖ pk_0 ‖ … ‖ pk_66).
+fn wots_pk_hash(pub_seed: &H, leaf: u32, pk: &[H]) -> H {
+    let mut parts: Vec<&[u8]> = vec![pub_seed, &[]];
+    let l = be32(leaf);
+    parts[1] = &l;
+    for p in pk {
+        parts.push(p);
+    }
+    keccak(&parts)
+}
+fn wots_sign(sk_seed: &H, pub_seed: &H, leaf: u32, msg: &H) -> Vec<H> {
+    let d = digits(msg);
+    (0..LEN as u32).map(|i| chain(pub_seed, leaf, i, 0, d[i as usize] as u32, sk_i(sk_seed, leaf, i))).collect()
+}
+/// Verifier reference (what the Solidity side must reproduce): finish every chain and hash the result.
+fn wots_pk_from_sig(pub_seed: &H, leaf: u32, msg: &H, sig: &[H]) -> H {
+    let d = digits(msg);
+    let pk: Vec<H> = (0..LEN as u32)
+        .map(|i| chain(pub_seed, leaf, i, d[i as usize] as u32, (W - 1) - d[i as usize] as u32, sig[i as usize]))
+        .collect();
+    wots_pk_hash(pub_seed, leaf, &pk)
+}
+
+/// Merkle node: keccak256(pubSeed ‖ height ‖ index ‖ left ‖ right), height = 1..h of the PARENT, index = parent index.
+fn node(pub_seed: &H, height: u32, index: u32, left: &H, right: &H) -> H {
+    keccak(&[pub_seed, &be32(height), &be32(index), left, right])
+}
+fn xmss_leaves(sk_seed: &H, pub_seed: &H, height: u32) -> Vec<H> {
+    (0..1u32 << height).map(|leaf| wots_pk_hash(pub_seed, leaf, &wots_pk(sk_seed, pub_seed, leaf))).collect()
+}
+fn xmss_tree(pub_seed: &H, leaves: &[H]) -> Vec<Vec<H>> {
+    let mut levels = vec![leaves.to_vec()];
+    let mut hgt = 1u32;
+    while levels.last().unwrap().len() > 1 {
+        let prev = levels.last().unwrap();
+        let next: Vec<H> = (0..prev.len() / 2).map(|i| node(pub_seed, hgt, i as u32, &prev[2 * i], &prev[2 * i + 1])).collect();
+        levels.push(next);
+        hgt += 1;
+    }
+    levels
+}
+fn auth_path(levels: &[Vec<H>], leaf: u32) -> Vec<H> {
+    let mut idx = leaf as usize;
+    let mut path = vec![];
+    for lvl in &levels[..levels.len() - 1] {
+        path.push(lvl[idx ^ 1]);
+        idx >>= 1;
+    }
+    path
+}
+/// XMSS signature bytes: be32(leaf) ‖ sig[67] ‖ auth[h]
+fn xmss_sign_bytes(sk_seed: &H, pub_seed: &H, height: u32, leaf: u32, msg: &H) -> Vec<u8> {
+    let levels = xmss_tree(pub_seed, &xmss_leaves(sk_seed, pub_seed, height));
+    let mut out = be32(leaf).to_vec();
+    for s in wots_sign(sk_seed, pub_seed, leaf, msg) {
+        out.extend_from_slice(&s);
+    }
+    for a in auth_path(&levels, leaf) {
+        out.extend_from_slice(&a);
+    }
+    out
+}
+fn xmss_root_from_leaf(pub_seed: &H, leaf: u32, leaf_hash: H, auth: &[H]) -> H {
+    let mut n = leaf_hash;
+    let mut idx = leaf;
+    for (k, sib) in auth.iter().enumerate() {
+        let h = k as u32 + 1;
+        n = if idx & 1 == 0 { node(pub_seed, h, idx >> 1, &n, sib) } else { node(pub_seed, h, idx >> 1, sib, &n) };
+        idx >>= 1;
+    }
+    n
+}
+
+fn hx(b: &[u8]) -> String {
+    format!("0x{}", hex::encode(b))
+}
+fn hxs(v: &[H]) -> Vec<String> {
+    v.iter().map(|x| hx(x)).collect()
+}
+fn flat(v: &[H]) -> String {
+    let mut s = String::from("0x");
+    for x in v {
+        write!(s, "{}", hex::encode(x)).unwrap();
+    }
+    s
+}
+fn parse32(s: &str) -> H {
+    let v = hex::decode(s.trim_start_matches("0x")).expect("hex");
+    v.try_into().expect("32 bytes")
+}
+fn parse_seed(s: &str) -> ts::Seed {
+    let v = hex::decode(s.trim_start_matches("0x")).expect("hex");
+    v.try_into().expect("pubSeed must be SEED_LEN bytes")
+}
+fn det_seed(tag: &str, i: u32) -> ts::Seed {
+    det(tag, i)[..ts::SEED_LEN].try_into().unwrap()
+}
+
+#[derive(Serialize)]
+struct TsVec { name: String, pubSeed: String, height: u32, root: String, leaf: u32, msg: String, sigBytes: String, valid: bool }
+
+fn ts_vectors(out: &str) {
+    let sk = det("ts-sk", 1); let ps = det_seed("ts-pub", 1); let h = 4u32;
+    let roots = [ts::root(&sk, &ps, h, 0), ts::root(&sk, &ps, h, 1), ts::root(&sk, &ps, h, 3)];
+    let root_of = |leaf: u32| match leaf >> h { 0 => roots[0], 1 => roots[1], _ => roots[2] };
+    let mut v = vec![];
+    let mut push = |name: &str, hh: u32, root: ts::V, leaf: u32, msg: H, sig: Vec<u8>, valid: bool| {
+        assert_eq!(ts::verify(&ps, hh, &root, &msg, &sig), valid, "{name}");
+        v.push(TsVec { name: name.into(), pubSeed: hx(&ps), height: hh, root: hx(&root), leaf, msg: hx(&msg), sigBytes: hx(&sig), valid });
+    };
+    // leaves of tree 0, tree 1 (16..31) and tree 3 (48..63): global indices, one root per tree
+    for leaf in [0u32, 1, 6, 15, 16, 29, 63] {
+        let msg = det("ts-msg", leaf);
+        push(&format!("ok_leaf{leaf}"), h, root_of(leaf), leaf, msg, ts::sign(&sk, &ps, h, leaf, &msg), true);
+    }
+    { // a taller tree, the size the account uses
+        let r10 = ts::root(&sk, &ps, 10, 0); let msg = det("ts-msg", 777);
+        push("ok_h10_leaf777", 10, r10, 777, msg, ts::sign(&sk, &ps, 10, 777, &msg), true);
+    }
+    let msg3 = det("ts-msg", 3);
+    let good = ts::sign(&sk, &ps, h, 3, &msg3);
+    push("bad_wrong_msg", h, roots[0], 3, det("ts-msg", 4), good.clone(), false);
+    { // randomizer replaced: digits no longer sum to the target
+        let mut ctr = 0; let mut sig = good.clone();
+        loop {
+            let rho = ts::rho_candidate(&det("other", 0), 3, &msg3, ctr);
+            if ts::digit_sum(&ts::digits(&ps, 3, &rho, &msg3)) != ts::TARGET { sig[4..ts::CHAINS_OFF].copy_from_slice(&rho); break; }
+            ctr += 1;
+        }
+        push("bad_rho_wrong_sum", h, roots[0], 3, msg3, sig, false);
+    }
+    { // another randomizer that DOES hit the target sum, with chain values made for the first one
+        let (rho0, c0) = ts::find_rho(&sk, &ps, 3, &msg3, 0);
+        let (rho1, _) = ts::find_rho(&sk, &ps, 3, &msg3, c0 + 1);
+        assert_ne!(rho0, rho1);
+        let mut sig = good.clone(); sig[4..ts::CHAINS_OFF].copy_from_slice(&rho1);
+        push("bad_rho_same_sum", h, roots[0], 3, msg3, sig, false);
+    }
+    { // auth path of a different leaf
+        let mut sig = ts::sign(&sk, &ps, h, 5, &det("ts-msg", 5));
+        let other = ts::sign(&sk, &ps, h, 9, &det("ts-msg", 9));
+        let off = ts::SIG_FIXED; sig[off..].copy_from_slice(&other[off..]);
+        push("bad_wrong_auth", h, roots[0], 5, det("ts-msg", 5), sig, false);
+    }
+    { // valid signature of tree 1 checked against the root of tree 0
+        let msg = det("ts-msg", 16);
+        push("bad_wrong_tree_root", h, roots[0], 16, msg, ts::sign(&sk, &ps, h, 16, &msg), false);
+    }
+    { // one chain value flipped
+        let mut sig = good.clone(); sig[ts::CHAINS_OFF + ts::N * 7] ^= 1;
+        push("bad_chain_value", h, roots[0], 3, msg3, sig, false);
+    }
+    { // truncated
+        let mut sig = good.clone(); sig.truncate(sig.len() - ts::N);
+        push("bad_length", h, roots[0], 3, msg3, sig, false);
+    }
+    std::fs::write(format!("{out}/ts.json"), serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    eprintln!("wrote {out}/ts.json ({} vectors, profile {})", v.len(), ts::PROFILE);
+}
+
+fn det(tag: &str, i: u32) -> H {
+    keccak(&[tag.as_bytes(), &be32(i)])
+}
+
+#[derive(Serialize)]
+struct WotsVec { name: String, skSeed: String, pubSeed: String, leaf: u32, pk: Vec<String>, pkHash: String, msg: String, sig: Vec<String>, sigBytes: String, valid: bool }
+#[derive(Serialize)]
+struct XmssVec { name: String, skSeed: String, pubSeed: String, height: u32, root: String, leaf: u32, msg: String, sigBytes: String, valid: bool }
+
+fn vectors(out: &str) {
+    let mut wv = vec![];
+    for i in 0..4u32 {
+        let sk = det("sk", i);
+        let ps = det("pub", i);
+        let msg = det("msg", i);
+        let pk = wots_pk(&sk, &ps, 0);
+        let pkh = wots_pk_hash(&ps, 0, &pk);
+        let sig = wots_sign(&sk, &ps, 0, &msg);
+        assert_eq!(wots_pk_from_sig(&ps, 0, &msg, &sig), pkh);
+        wv.push(WotsVec { name: format!("ok_{i}"), skSeed: hx(&sk), pubSeed: hx(&ps), leaf: 0, pk: hxs(&pk), pkHash: hx(&pkh), msg: hx(&msg), sig: hxs(&sig), sigBytes: flat(&sig), valid: true });
+    }
+    // edge messages: all zero nibbles (max checksum 960) and all 0xf (checksum 0)
+    for (name, msg) in [("edge_zero", [0u8; 32]), ("edge_ff", [0xffu8; 32])] {
+        let sk = det("sk", 9); let ps = det("pub", 9);
+        let pk = wots_pk(&sk, &ps, 0); let pkh = wots_pk_hash(&ps, 0, &pk); let sig = wots_sign(&sk, &ps, 0, &msg);
+        wv.push(WotsVec { name: name.into(), skSeed: hx(&sk), pubSeed: hx(&ps), leaf: 0, pk: hxs(&pk), pkHash: hx(&pkh), msg: hx(&msg), sig: hxs(&sig), sigBytes: flat(&sig), valid: true });
+    }
+    // negative: signature of msg A presented for msg B (forgery attempt must fail)
+    {
+        let sk = det("sk", 0); let ps = det("pub", 0);
+        let pk = wots_pk(&sk, &ps, 0); let pkh = wots_pk_hash(&ps, 0, &pk);
+        let sig = wots_sign(&sk, &ps, 0, &det("msg", 0)); let other = det("msg", 1);
+        wv.push(WotsVec { name: "bad_wrong_msg".into(), skSeed: hx(&sk), pubSeed: hx(&ps), leaf: 0, pk: hxs(&pk), pkHash: hx(&pkh), msg: hx(&other), sig: hxs(&sig), sigBytes: flat(&sig), valid: false });
+    }
+    std::fs::write(format!("{out}/wots.json"), serde_json::to_string_pretty(&wv).unwrap()).unwrap();
+
+    let mut xv = vec![];
+    let sk = det("xsk", 1); let ps = det("xpub", 1); let h = 4u32;
+    let levels = xmss_tree(&ps, &xmss_leaves(&sk, &ps, h)); let root = levels.last().unwrap()[0];
+    for leaf in [0u32, 1, 7, 15] {
+        let msg = det("xmsg", leaf); let sb = xmss_sign_bytes(&sk, &ps, h, leaf, &msg);
+        xv.push(XmssVec { name: format!("ok_leaf{leaf}"), skSeed: hx(&sk), pubSeed: hx(&ps), height: h, root: hx(&root), leaf, msg: hx(&msg), sigBytes: hx(&sb), valid: true });
+    }
+    { // negative: valid sig for leaf 3, but message swapped
+        let sb = xmss_sign_bytes(&sk, &ps, h, 3, &det("xmsg", 3));
+        xv.push(XmssVec { name: "bad_wrong_msg".into(), skSeed: hx(&sk), pubSeed: hx(&ps), height: h, root: hx(&root), leaf: 3, msg: hx(&det("xmsg", 4)), sigBytes: hx(&sb), valid: false });
+    }
+    { // negative: auth path from another leaf
+        let mut sb = xmss_sign_bytes(&sk, &ps, h, 5, &det("xmsg", 5));
+        let other = xmss_sign_bytes(&sk, &ps, h, 6, &det("xmsg", 6));
+        let off = 4 + LEN * 32; sb[off..].copy_from_slice(&other[off..]);
+        xv.push(XmssVec { name: "bad_wrong_auth".into(), skSeed: hx(&sk), pubSeed: hx(&ps), height: h, root: hx(&root), leaf: 5, msg: hx(&det("xmsg", 5)), sigBytes: hx(&sb), valid: false });
+    }
+    std::fs::write(format!("{out}/xmss.json"), serde_json::to_string_pretty(&xv).unwrap()).unwrap();
+    eprintln!("wrote {out}/wots.json ({} vectors) and {out}/xmss.json ({} vectors), root {}", wv.len(), xv.len(), hx(&root));
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    match a.get(1).map(|s| s.as_str()) {
+        Some("vectors") => vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
+        Some("ts-vectors") => ts_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
+        Some("ts-root") => {
+            let (sk, ps, h, tree) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap());
+            print!("{}", hx(&ts::root(&sk, &ps, h, tree)));
+        }
+        Some("ts-sign") => {
+            let (sk, ps, h, leaf, msg) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap(), parse32(&a[6]));
+            print!("{}", hx(&ts::sign(&sk, &ps, h, leaf, &msg)));
+        }
+        Some("root") => {
+            let (sk, ps, h) = (parse32(&a[2]), parse32(&a[3]), a[4].parse::<u32>().unwrap());
+            let levels = xmss_tree(&ps, &xmss_leaves(&sk, &ps, h));
+            print!("{}", hx(&levels.last().unwrap()[0]));
+        }
+        Some("sign") => {
+            let (sk, ps, h, leaf, msg) = (parse32(&a[2]), parse32(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap(), parse32(&a[6]));
+            print!("{}", hx(&xmss_sign_bytes(&sk, &ps, h, leaf, &msg)));
+        }
+        Some("selftest") => {
+            let sk = det("t", 1); let ps = det("p", 1);
+            for leaf in 0..4 {
+                let msg = det("m", leaf);
+                let sb = xmss_sign_bytes(&sk, &ps, 2, leaf, &msg);
+                let sig: Vec<H> = (0..LEN).map(|i| sb[4 + 32 * i..4 + 32 * (i + 1)].try_into().unwrap()).collect();
+                let auth: Vec<H> = (0..2).map(|k| sb[4 + LEN * 32 + 32 * k..4 + LEN * 32 + 32 * (k + 1)].try_into().unwrap()).collect();
+                let root = xmss_root_from_leaf(&ps, leaf, wots_pk_from_sig(&ps, leaf, &msg, &sig), &auth);
+                assert_eq!(root, xmss_tree(&ps, &xmss_leaves(&sk, &ps, 2)).last().unwrap()[0]);
+            }
+            let ps16 = det_seed("p", 1);
+            for tree in 0..2u32 {
+                let r = ts::root(&sk, &ps16, 3, tree);
+                for leaf in (tree << 3)..((tree + 1) << 3) {
+                    let msg = det("m", leaf);
+                    let sig = ts::sign(&sk, &ps16, 3, leaf, &msg);
+                    assert_eq!(sig.len(), ts::SIG_FIXED + ts::N * 3);
+                    assert!(ts::verify(&ps16, 3, &r, &msg, &sig));
+                    assert!(!ts::verify(&ps16, 3, &r, &det("m", leaf + 100), &sig));
+                }
+            }
+            println!("selftest ok");
+        }
+        _ => eprintln!("usage: signer vectors <dir> | root <sk> <pub> <h> | sign <sk> <pub> <h> <leaf> <msg> | selftest"),
+    }
+}
