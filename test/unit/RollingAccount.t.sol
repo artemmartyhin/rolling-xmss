@@ -25,11 +25,11 @@ contract RollingAccountTest is SignerTest {
     }
 
     function _signRecovery(uint32 offset, bytes32 msgHash) internal returns (bytes memory) {
-        return _tsSign(RH, RBASE + offset, msgHash);
+        return _tsSignWith(SK_COLD, RH, RBASE + offset, msgHash);
     }
 
     function setUp() public {
-        bytes32 rec = _tsRoot(RH, RBASE >> RH);
+        bytes32 rec = _tsRootWith(SK_COLD, RH, RBASE >> RH);
         acct = new RollingAccount(PS, _root(0), H, rec, RH);
         target = new Target();
         vm.deal(address(acct), 1 ether);
@@ -162,6 +162,68 @@ contract RollingAccountTest is SignerTest {
         acct.execute(address(target), 0, data, r1, cold);
     }
 
+    function _calls(uint256 a, bool secondFails) internal view returns (RollingAccount.Call[] memory c) {
+        c = new RollingAccount.Call[](2);
+        c[0] = RollingAccount.Call(address(target), 0.1 ether, abi.encodeCall(Target.set, (a)));
+        c[1] = secondFails
+            ? RollingAccount.Call(address(target), 0, abi.encodeCall(Target.boom, ()))
+            : RollingAccount.Call(address(0xBEEF), 0.2 ether, "");
+    }
+
+    /// One signature, two calls.
+    function test_batch_executes_all_calls() public {
+        RollingAccount.Call[] memory c = _calls(5, false);
+        bytes32 next = _root(1);
+        bool success = acct.executeBatch(c, next, _sign(0, acct.batchDigest(c, next)));
+        assertTrue(success);
+        assertEq(target.last(), 5);
+        assertEq(target.received(), 0.1 ether);
+        assertEq(address(0xBEEF).balance, 0.2 ether);
+        (bytes32 root, uint64 nonce,) = acct.state();
+        assertEq(root, next);
+        assertEq(nonce, 1);
+    }
+
+    /// If one call fails, none of them takes effect, and the key still rolls.
+    function test_batch_is_atomic_and_still_rolls() public {
+        RollingAccount.Call[] memory c = _calls(5, true);
+        bytes32 next = _root(1);
+        uint256 balance = address(acct).balance;
+        bool success = acct.executeBatch(c, next, _sign(0, acct.batchDigest(c, next)));
+        assertFalse(success);
+        assertEq(target.last(), 0);
+        assertEq(target.received(), 0);
+        assertEq(address(acct).balance, balance);
+        (bytes32 root, uint64 nonce,) = acct.state();
+        assertEq(root, next);
+        assertEq(nonce, 1);
+        assertTrue(_exec(1, 0, 9));
+    }
+
+    function test_run_batch_is_only_for_the_account_itself() public {
+        vm.expectRevert(RollingAccount.OnlySelf.selector);
+        acct.runBatch(_calls(1, false));
+    }
+
+    /// A batch signature does not authorise a different batch.
+    function test_batch_signature_binds_the_calls() public {
+        RollingAccount.Call[] memory c = _calls(5, false);
+        bytes32 next = _root(1);
+        bytes memory sig = _sign(0, acct.batchDigest(c, next));
+        c[0].value = 0.9 ether;
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.executeBatch(c, next, sig);
+    }
+
+    /// The recovery keys come from a different secret. Someone who holds only the hot secret can derive
+    /// "recovery" keys at the right leaf indices, but they do not belong to the committed recovery root.
+    function test_hot_secret_cannot_recover() public {
+        bytes32 r1 = _root(1);
+        bytes memory forged = _tsSignWith(SK, RH, RBASE, acct.recoverDigest(r1));
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.recover(r1, forged);
+    }
+
     function test_constructor_rejects_bad_heights() public {
         vm.expectRevert(RollingAccount.InvalidHeight.selector);
         new RollingAccount(PS, bytes32(0), 9, bytes32(0), RH);
@@ -199,8 +261,17 @@ contract RollingAccountTest is SignerTest {
         emit log_named_uint("Rolling execute: whole transaction gas", total);
         emit log_named_uint("Rolling execute: on top of the 21000 base", total - 21000);
 
+        // two empty calls in one batch, to compare with two separate transactions
+        RollingAccount.Call[] memory c = new RollingAccount.Call[](2);
+        c[0] = RollingAccount.Call(to, 0, "");
+        c[1] = RollingAccount.Call(address(0xCAFE), 0, "");
         bytes32 r2 = _root(2);
-        acct.recover(r2, _signRecovery(0, acct.recoverDigest(r2)));
+        sig = _sign(uint32(1 << H), acct.batchDigest(c, r2));
+        acct.executeBatch(c, r2, sig);
+        emit log_named_uint("Rolling executeBatch, 2 calls: whole transaction gas", _lastTxGas());
+
+        bytes32 r3 = _root(3);
+        acct.recover(r3, _signRecovery(0, acct.recoverDigest(r3)));
         emit log_named_uint("Rolling recover: whole transaction gas", _lastTxGas());
     }
 }

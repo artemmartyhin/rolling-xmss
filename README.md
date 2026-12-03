@@ -17,7 +17,8 @@ cryptographer. Do not put funds behind it.**
   one-time key.
 * The chain is the signer's state: the account stores one slot, root and nonce. The nonce is the tree
   index, so there is no leaf bitmap and no rotation transaction, and the signer never builds a big tree.
-* A cold recovery tree installs a new root if a tree gets stuck or the hot signer loses its state.
+* A cold recovery tree installs a new root if a tree gets stuck or the hot signer loses its state. Its keys
+  must come from a secret seed of their own, stored apart from the hot one.
 
 ## Numbers
 
@@ -28,6 +29,20 @@ Whole transaction (21,000 base and calldata included, empty inner call), `Rollin
 | `l1`: NIST level 1 convention, as SLH-DSA-128 | 16 | 564 B | 70,080 |
 | `ef 12`: bounds of ePrint 2025/055, 2^12 one-time keys per seed | 24 | 914 B | 78,624 |
 | `ef 20`: same, 2^20 one-time keys per seed | 26 | 989 B | 79,859 |
+
+Several calls can share one signature: `executeBatch` with two calls costs 78,140 gas, against 140,160
+for two separate transactions. A batch is atomic.
+
+The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
+number of expected tries; a higher target means fewer chain steps on chain:
+
+| Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
+|---|---|---|
+| 2^12 (default) | 166 | 70,080 |
+| 2^16 | 145 | 67,602 |
+| 2^20 (about one second per signature on a laptop) | 128 | 65,584 |
+
+The default stays at 2^12 until the question below about the target sum is answered.
 
 Verification alone is 28k gas (31k with the conservative profiles). A comparison with other hash-based
 verifiers, all measured in one stand, is in [bench/](bench/README.md).
@@ -65,7 +80,7 @@ Switching the parameter set:
     cd signer && cargo build --release && ./target/release/signer ts-vectors ../test/vectors && cd ..
     forge test
 
-`python tools/profile.py l1` restores the default.
+`python tools/profile.py l1` restores the default. `--tries N` sets the signer's expected tries to 2^N.
 
 ## Checks
 
@@ -76,6 +91,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 
 ## Known gaps
 
+* The recovery tree is only as cold as its secret. The contract cannot tell whether the recovery keys were
+  derived from the same secret seed as the hot ones; if they were, recovery protects against a stuck tree
+  but not against a stolen hot signer.
 * The signer is a test tool. It takes the leaf index as an argument and keeps no state. A real signer
   must persist its counter before it releases a signature.
 * The account does not enforce a lifetime limit per seed, which the `ef` profiles assume.

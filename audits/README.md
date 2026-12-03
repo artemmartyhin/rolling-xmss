@@ -30,6 +30,7 @@ Reproduce:
 | `require` with string messages | forge lint | Custom errors everywhere |
 | Narrowing cast could wrap in `TreeAccount.rotate` when the leaf space ends | forge lint | Explicit `LeafSpaceExhausted` check before the cast |
 | Hot leaves could in principle reach the recovery range | review | `RollingAccount` rejects leaves at or above `RECOVERY_BASE` |
+| Tests derived the recovery tree from the hot secret seed, so the "cold" key was not cold | review | Separate secret seed for recovery in tests, a test that the hot secret cannot recover, requirement documented |
 | Plain import | forge lint | Named import |
 
 ### Accepted, with reasons
@@ -38,6 +39,7 @@ Reproduce:
 |---|---|---|
 | ETH is sent to an arbitrary destination; `execute` has no `msg.sender` check (Aderyn H-1) | Aderyn, Slither, forge lint | This is what an account does. Authorisation is the signature, which covers the callee, the value, the calldata, the chain, the account and the nonce. Anyone may relay |
 | Low-level call | Slither, forge lint | Needed to call an arbitrary callee and return its result without reverting |
+| External calls in a loop, revert inside a loop (`runBatch`) | Slither, forge lint | A batch is a list of calls the owner signed, and a failing call must undo all of them |
 | No zero-address check on `to` | Slither, forge lint | The owner chooses the callee; a check would only restrict them |
 | Event emitted after the external call | Slither, forge lint | The event reports whether the call succeeded. State is final before the call, so re-entry cannot reuse the signature |
 | Events could index more fields (Aderyn L-1) | Aderyn | `nonce`/`leaf` and `to` are indexed; the rest is not worth a topic |

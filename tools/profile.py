@@ -4,16 +4,20 @@
     python tools/profile.py ef 12     bounds of ePrint 2025/055 (scripts: b-wagn/hashsig-parameters,
                                       lower_bounds.py) for 2^12 one-time keys under one public seed
     python tools/profile.py ef 20     same for 2^20 keys
+    python tools/profile.py l1 --tries 16     let the signer grind longer: 2^16 expected tries instead of 2^12
 
 Both target 128 bits classical / 64 bits quantum. They differ in what is subtracted for reduction loss:
 "l1" relies on distinct tweaks to rule out multi-target attacks (the SPHINCS+ argument); "ef" pays for the
 lifetime, the number of chains and the chain length explicitly, which makes every value longer.
-The target sum is the largest one the signer hits within 2^12 expected tries (exact count, no approximation).
+The target sum is the largest one the signer hits within 2^tries expected tries (exact count, no
+approximation; default 12). A higher target sum means fewer chain steps for the verifier and more hashing
+for the signer. Whether a target sum far from the mean costs any security is an open question, see README.
 """
 import math
 import sys
 
-KC, KQ, LOG_K, LOGW = 128, 64, 12, 4
+KC, KQ, LOGW = 128, 64, 4
+LOG_K = 12  # log2 of the signer's expected tries; set by --tries
 L5, L3, L12 = math.log2(5), math.log2(3), math.log2(12)
 
 
@@ -52,14 +56,22 @@ def target_sum(chains, w):
 
 
 def main():
-    kind = sys.argv[1] if len(sys.argv) > 1 else "l1"
+    global LOG_K
+    args = sys.argv[1:]
+    if "--tries" in args:
+        i = args.index("--tries")
+        LOG_K = int(args[i + 1])
+        del args[i:i + 2]
+    kind = args[0] if args else "l1"
     if kind == "l1":
         p = dict(N=16, SEED=16, RHO=16, CHAINS=32, note="NIST level 1 convention: 16-byte values, 128-bit message hash")
         name = "l1"
     else:
-        ll = int(sys.argv[2])
+        ll = int(args[1])
         p = ef(ll)
         name = f"ef{ll}"
+    if LOG_K != 12:
+        name += f"-t{LOG_K}"
     n, seed, rho, chains = p["N"], p["SEED"], p["RHO"], p["CHAINS"]
     assert seed + 10 <= 32 and rho <= 32 and n <= 32
     w = 1 << LOGW

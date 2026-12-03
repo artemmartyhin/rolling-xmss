@@ -9,7 +9,11 @@ import {TSXMSS} from "src/libraries/TSXMSS.sol";
 /// @dev Build the signer first: `cd signer && cargo build --release`.
 abstract contract SignerTest is Test {
     string internal constant SIGNER = "signer/target/release/signer";
+    /// @dev Secret seed of the hot signer.
     bytes32 internal constant SK = keccak256("dojo-sk");
+    /// @dev Secret seed of the cold recovery signer. Unrelated to SK: whoever steals the hot seed must
+    ///      not get the recovery keys with it.
+    bytes32 internal constant SK_COLD = keccak256("dojo-sk-cold");
     bytes32 internal constant PS = keccak256("dojo-pub");
 
     /// @dev The first SEED_LEN bytes of PS, as the signer CLI expects them.
@@ -20,15 +24,28 @@ abstract contract SignerTest is Test {
         }
     }
 
-    /// @dev `signer <cmd> SK <pubSeed> <h> <x> [msgHash]`, returns what the signer printed.
+    /// @dev `signer <cmd> SK <pubSeed> <h> <x> [msgHash]` with the hot secret seed.
     function _signer(string memory cmd, bytes memory pubSeed, uint256 h, uint256 x, bytes32 msgHash, bool withMsg)
         internal
         returns (bytes memory)
     {
+        return _signerWith(SK, cmd, pubSeed, h, x, msgHash, withMsg);
+    }
+
+    /// @dev `signer <cmd> <sk> <pubSeed> <h> <x> [msgHash]`, returns what the signer printed.
+    function _signerWith(
+        bytes32 sk,
+        string memory cmd,
+        bytes memory pubSeed,
+        uint256 h,
+        uint256 x,
+        bytes32 msgHash,
+        bool withMsg
+    ) internal returns (bytes memory) {
         string[] memory a = new string[](withMsg ? 7 : 6);
         a[0] = SIGNER;
         a[1] = cmd;
-        a[2] = vm.toString(SK);
+        a[2] = vm.toString(sk);
         a[3] = vm.toString(pubSeed);
         a[4] = vm.toString(h);
         a[5] = vm.toString(x);
@@ -44,6 +61,16 @@ abstract contract SignerTest is Test {
     /// @dev TS-XMSS signature of `msgHash` with global leaf index `leaf`, tree height `h`.
     function _tsSign(uint256 h, uint256 leaf, bytes32 msgHash) internal returns (bytes memory) {
         return _signer("ts-sign", _seed(), h, leaf, msgHash, true);
+    }
+
+    /// @dev Same as _tsRoot, for the keys of secret seed `sk`.
+    function _tsRootWith(bytes32 sk, uint256 h, uint256 tree) internal returns (bytes32) {
+        return bytes32(_signerWith(sk, "ts-root", _seed(), h, tree, 0, false));
+    }
+
+    /// @dev Same as _tsSign, with the keys of secret seed `sk`.
+    function _tsSignWith(bytes32 sk, uint256 h, uint256 leaf, bytes32 msgHash) internal returns (bytes memory) {
+        return _signerWith(sk, "ts-sign", _seed(), h, leaf, msgHash, true);
     }
 
     /// @dev Gas of the last top-level call as a whole transaction (21000 base and calldata included;

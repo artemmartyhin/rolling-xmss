@@ -22,14 +22,31 @@ import {TS_N_SHIFT} from "../libraries/TSParams.sol";
 ///      is replaced and the whole tree is dead.
 ///
 ///      Recovery: if every leaf of the current tree was spent on messages that never landed, or the hot
-///      signer lost its state, the cold recovery tree (leaves from 2^31 up, same seed) installs a new
-///      root. It has 2^recoveryHeight uses, tracked by a monotonic counter.
+///      signer lost its state, the cold recovery tree (leaves from 2^31 up) installs a new root. It has
+///      2^recoveryHeight uses, tracked by a monotonic counter. It shares the PUBLIC seed with the hot
+///      trees, but its keys must come from a different SECRET seed kept elsewhere: recovery is only worth
+///      something if stealing the hot signer does not also yield the recovery keys. The contract cannot
+///      check that; it is a requirement on the signer.
 ///
 ///      A failed inner call still rolls the key: the signature is public by then, so reverting would
 ///      leave it replayable.
 ///
 ///      Not audited. Not safe against a signer that reuses a leaf for two different messages.
 contract RollingAccount {
+    /*//////////////////////////////////////////////////////////////
+                                 TYPES
+    //////////////////////////////////////////////////////////////*/
+
+    /// @notice One call of a batch.
+    /// @param to Callee.
+    /// @param value ETH to send with the call.
+    /// @param data Calldata for the callee.
+    struct Call {
+        address to;
+        uint256 value;
+        bytes data;
+    }
+
     /*//////////////////////////////////////////////////////////////
                                CONSTANTS
     //////////////////////////////////////////////////////////////*/
@@ -43,6 +60,7 @@ contract RollingAccount {
 
     /// @dev Domain tags: an `execute` signature can never be used as a `recover` signature or vice versa.
     bytes32 private constant EXEC_TAG = keccak256("RollingAccount.execute");
+    bytes32 private constant BATCH_TAG = keccak256("RollingAccount.executeBatch");
     bytes32 private constant RECOVER_TAG = keccak256("RollingAccount.recover");
 
     /*//////////////////////////////////////////////////////////////
@@ -80,6 +98,13 @@ contract RollingAccount {
     /// @param success Whether the inner call succeeded. The key rolls either way.
     event Executed(uint64 indexed nonce, address indexed to, uint32 leaf, uint256 value, bool success);
 
+    /// @notice A signed batch was accepted and ownership moved to the next tree.
+    /// @param nonce Transaction number, equal to the index of the tree that signed it.
+    /// @param leaf Global index of the one-time key that signed.
+    /// @param calls Number of calls in the batch.
+    /// @param success Whether every call succeeded. If not, none of them took effect. The key rolls either way.
+    event BatchExecuted(uint64 indexed nonce, uint32 leaf, uint256 calls, bool success);
+
     /// @notice The recovery tree skipped the current hot tree and installed a new root.
     /// @param nonce Number of the tree that was skipped.
     /// @param recoveryLeaf Global index of the recovery key that signed.
@@ -98,6 +123,13 @@ contract RollingAccount {
 
     /// @notice The recovery leaf was already used, or skipped by a later one.
     error RecoveryLeafSpent(uint32 leaf, uint32 next);
+
+    /// @notice `runBatch` is an internal step of `executeBatch` and only the account may call it.
+    error OnlySelf();
+
+    /// @notice A call of a batch failed, which undoes the whole batch.
+    /// @param index Position of the failing call.
+    error BatchCallFailed(uint256 index);
 
     /// @notice Constructor arguments outside the supported range.
     error InvalidHeight();
@@ -161,6 +193,49 @@ contract RollingAccount {
         // slither-disable-end low-level-calls,arbitrary-send-eth,missing-zero-check,reentrancy-events
     }
 
+    /// @notice Execute several calls under one signature and hand ownership to the next tree.
+    /// @dev The batch is atomic: if any call fails, none of them takes effect. The key still rolls,
+    ///      because the signature is public by then. Atomicity comes from running the calls in a
+    ///      self-call that reverts as a whole.
+    /// @param calls Calls to make, in order.
+    /// @param nextRoot Root of tree `nonce + 1`, left-aligned. Covered by the signature.
+    /// @param sig TS-XMSS signature of `batchDigest(calls, nextRoot)` by a leaf of tree `nonce`.
+    /// @return success True if every call succeeded.
+    function executeBatch(Call[] calldata calls, bytes32 nextRoot, bytes calldata sig)
+        external
+        payable
+        returns (bool success)
+    {
+        (uint64 nonce, uint32 leaf) = _roll(batchDigest(calls, nextRoot), nextRoot, sig);
+        try this.runBatch(calls) {
+            success = true;
+        } catch {
+            success = false;
+        }
+        // The event reports the outcome of the calls, so it has to follow them. State is final before them.
+        // slither-disable-start reentrancy-events
+        // forge-lint: disable-next-line(reentrancy-events)
+        emit BatchExecuted(nonce, leaf, calls.length, success);
+        // slither-disable-end reentrancy-events
+    }
+
+    /// @notice Make the calls of a batch. Reverts if any of them fails.
+    /// @dev Second half of `executeBatch`, external only so that it can be reverted as a unit.
+    /// @param calls Calls to make, in order.
+    function runBatch(Call[] calldata calls) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        for (uint256 i = 0; i < calls.length; ++i) {
+            // Same reasoning as in `execute`: the owner signed these callees and values. A failing call
+            // must undo the whole batch, hence the revert inside the loop.
+            // slither-disable-start low-level-calls,arbitrary-send-eth,calls-loop,missing-zero-check
+            // forge-lint: disable-next-line(low-level-calls, arbitrary-send-eth, calls-loop, unused-return)
+            (bool ok,) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            // slither-disable-end low-level-calls,arbitrary-send-eth,calls-loop,missing-zero-check
+            // forge-lint: disable-next-line(require-revert-in-loop)
+            if (!ok) revert BatchCallFailed(i);
+        }
+    }
+
     /// @notice Skip the current hot tree and install a new root, authorised by the cold recovery tree.
     /// @dev Burns the recovery leaf used and every lower one.
     /// @param newRoot Root of tree `nonce + 1`, left-aligned.
@@ -204,6 +279,24 @@ contract RollingAccount {
         return keccak256(
             abi.encode(
                 EXEC_TAG, block.chainid, address(this), _rootAndNonce & NONCE_MASK, to, value, keccak256(data), nextRoot
+            )
+        );
+    }
+
+    /// @notice Digest the hot signer signs for `executeBatch`.
+    /// @dev Bound to the chain, this account and the current nonce.
+    /// @param calls Calls to make, in order.
+    /// @param nextRoot Root of tree `nonce + 1`.
+    /// @return The 32-byte message to sign.
+    function batchDigest(Call[] calldata calls, bytes32 nextRoot) public view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                BATCH_TAG,
+                block.chainid,
+                address(this),
+                _rootAndNonce & NONCE_MASK,
+                keccak256(abi.encode(calls)),
+                nextRoot
             )
         );
     }
