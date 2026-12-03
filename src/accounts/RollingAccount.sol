@@ -56,7 +56,7 @@ contract RollingAccount {
     uint32 internal constant RECOVERY_BASE = 0x8000_0000;
 
     /// @dev The owner slot holds the root in its high N bytes and the nonce in the bits below.
-    uint256 private constant NONCE_MASK = (1 << TS_N_SHIFT) - 1;
+    uint256 internal constant NONCE_MASK = (1 << TS_N_SHIFT) - 1;
 
     /// @dev Domain tags: an `execute` signature can never be used as a `recover` signature or vice versa.
     bytes32 private constant EXEC_TAG = keccak256("RollingAccount.execute");
@@ -67,24 +67,19 @@ contract RollingAccount {
                                 STORAGE
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Public seed of the key, left-aligned. Part of every hash tweak.
-    bytes32 public immutable pubSeed;
-
-    /// @notice Height of each hot tree: a transaction has 2^height one-time keys to choose from.
-    uint256 public immutable height;
-
-    /// @notice Root of the cold recovery tree, left-aligned.
-    bytes32 public immutable recoveryRoot;
-
-    /// @notice Height of the recovery tree: the account can be recovered 2^recoveryHeight times.
-    uint256 public immutable recoveryHeight;
+    /// @dev Configuration of a directly deployed account. A clone reads its own instead, see `_config`.
+    bytes32 private immutable _pubSeed;
+    uint256 private immutable _height;
+    bytes32 private immutable _recoveryRoot;
+    uint256 private immutable _recoveryHeight;
 
     /// @dev Root of tree number `nonce` (high N bytes) and the nonce (low bits). One slot per transaction.
-    uint256 private _rootAndNonce;
+    uint256 internal _rootAndNonce;
 
-    /// @notice Smallest recovery leaf index still acceptable.
-    /// @dev Kept in its own slot so that `execute` never touches it.
-    uint32 public recoveryNext;
+    /// @dev Number of recovery leaves burned so far: the next acceptable one is RECOVERY_BASE + this.
+    ///      Its own slot, so that `execute` never touches it, and zero until the first recovery, so that
+    ///      creating an account does not pay for it.
+    uint32 internal _recoveryUsed;
 
     /*//////////////////////////////////////////////////////////////
                                  EVENTS
@@ -147,12 +142,11 @@ contract RollingAccount {
     constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryRoot_, uint256 recoveryHeight_) {
         if (height_ > 8 || recoveryHeight_ > 16) revert InvalidHeight();
         if (TS_N_SHIFT < 48) revert UnsupportedHashLength();
-        pubSeed = pubSeed_;
-        height = height_;
-        recoveryRoot = recoveryRoot_;
-        recoveryHeight = recoveryHeight_;
+        _pubSeed = pubSeed_;
+        _height = height_;
+        _recoveryRoot = recoveryRoot_;
+        _recoveryHeight = recoveryHeight_;
         _rootAndNonce = uint256(root_) & ~NONCE_MASK;
-        recoveryNext = RECOVERY_BASE;
     }
 
     /// @notice Accept plain ETH transfers.
@@ -239,16 +233,21 @@ contract RollingAccount {
     /// @param newRoot Root of tree `nonce + 1`, left-aligned.
     /// @param sig TS-XMSS signature of `recoverDigest(newRoot)` by an unspent recovery leaf.
     function recover(bytes32 newRoot, bytes calldata sig) external {
-        (bool ok, uint32 leaf) = TSXMSS.verify(pubSeed, recoveryHeight, recoveryRoot, recoverDigest(newRoot), sig);
-        if (!ok) revert BadSignature();
-        uint32 next = recoveryNext;
+        uint32 leaf;
+        {
+            (bytes32 seed,, bytes32 recRoot, uint256 recHeight) = _config();
+            bool ok;
+            (ok, leaf) = TSXMSS.verify(seed, recHeight, recRoot, recoverDigest(newRoot), sig);
+            if (!ok) revert BadSignature();
+        }
+        uint32 next = recoveryNext();
         if (leaf < next) revert RecoveryLeafSpent(leaf, next);
 
         // The nonce never exceeds 2^32 (a 32-bit leaf index must cover it), so the cast is lossless.
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 nonce = uint64(_rootAndNonce & NONCE_MASK);
         _rootAndNonce = (uint256(newRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
-        recoveryNext = leaf + 1;
+        _recoveryUsed = leaf + 1 - RECOVERY_BASE;
         emit Recovered(nonce, leaf, newRoot);
     }
 
@@ -263,7 +262,32 @@ contract RollingAccount {
     function state() external view returns (bytes32 root, uint64 nonce, uint32 recNext) {
         uint256 s = _rootAndNonce;
         // forge-lint: disable-next-line(unsafe-typecast)
-        return (bytes32(s & ~NONCE_MASK), uint64(s & NONCE_MASK), recoveryNext);
+        return (bytes32(s & ~NONCE_MASK), uint64(s & NONCE_MASK), recoveryNext());
+    }
+
+    /// @notice Public seed of the key, left-aligned. Part of every hash tweak.
+    function pubSeed() external view returns (bytes32 seed) {
+        (seed,,,) = _config();
+    }
+
+    /// @notice Height of each hot tree: a transaction has 2^height one-time keys to choose from.
+    function height() external view returns (uint256 h) {
+        (, h,,) = _config();
+    }
+
+    /// @notice Root of the cold recovery tree, left-aligned.
+    function recoveryRoot() external view returns (bytes32 root) {
+        (,, root,) = _config();
+    }
+
+    /// @notice Height of the recovery tree: the account can be recovered 2^recoveryHeight times.
+    function recoveryHeight() external view returns (uint256 h) {
+        (,,, h) = _config();
+    }
+
+    /// @notice Smallest recovery leaf index still acceptable.
+    function recoveryNext() public view returns (uint32) {
+        return RECOVERY_BASE + _recoveryUsed;
     }
 
     /// @notice Digest the hot signer signs for `execute`.
@@ -310,6 +334,21 @@ contract RollingAccount {
                                 INTERNAL
     //////////////////////////////////////////////////////////////*/
 
+    /// @dev The account's fixed parameters. A directly deployed account keeps them as immutables; a clone
+    ///      overrides this to read them from its own code.
+    /// @return seed Public seed, left-aligned.
+    /// @return hotHeight Height of each hot tree.
+    /// @return recRoot Root of the recovery tree, left-aligned.
+    /// @return recHeight Height of the recovery tree.
+    function _config()
+        internal
+        view
+        virtual
+        returns (bytes32 seed, uint256 hotHeight, bytes32 recRoot, uint256 recHeight)
+    {
+        return (_pubSeed, _height, _recoveryRoot, _recoveryHeight);
+    }
+
     /// @dev Check `sig` over `d` against the current tree and, if it is valid, hand ownership to `nextRoot`.
     ///      Changes nothing when it returns false.
     /// @return ok Whether the signature was accepted.
@@ -320,14 +359,15 @@ contract RollingAccount {
         returns (bool ok, uint64 nonce, uint32 leaf)
     {
         uint256 s = _rootAndNonce;
-        (ok, leaf) = TSXMSS.verify(pubSeed, height, bytes32(s), d, sig);
+        (bytes32 seed, uint256 hotHeight,,) = _config();
+        (ok, leaf) = TSXMSS.verify(seed, hotHeight, bytes32(s), d, sig);
         // forge-lint: disable-next-line(unsafe-typecast)
         nonce = uint64(s & NONCE_MASK);
         // The root already binds the tree index (it is hashed into every node), so the second condition
         // cannot fail for a root that was built for tree `nonce`. It is kept as an explicit invariant,
         // and it keeps hot leaves below RECOVERY_BASE: a 32-bit leaf of tree `nonce` exists only while
         // nonce << height fits.
-        ok = ok && leaf >> height == nonce && leaf < RECOVERY_BASE;
+        ok = ok && leaf >> hotHeight == nonce && leaf < RECOVERY_BASE;
         if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }
 

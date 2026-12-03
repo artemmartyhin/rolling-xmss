@@ -33,8 +33,8 @@ contract RollingAccount4337 is RollingAccount, IAccount {
     /// @dev Domain tag: a user operation signature is never valid for `execute`, a batch or recovery.
     bytes32 private constant USEROP_TAG = keccak256("RollingAccount4337.userOp");
 
-    /// @notice The EntryPoint this account trusts.
-    address public immutable entryPoint;
+    /// @dev EntryPoint of a directly deployed account. A clone reads its own instead, see `entryPoint`.
+    address private immutable _entryPoint;
 
     /// @notice Only the EntryPoint may call this function.
     error OnlyEntryPoint();
@@ -61,7 +61,7 @@ contract RollingAccount4337 is RollingAccount, IAccount {
         address entryPoint_
     ) RollingAccount(pubSeed_, root_, height_, recoveryRoot_, recoveryHeight_) {
         if (entryPoint_ == address(0)) revert InvalidEntryPoint();
-        entryPoint = entryPoint_;
+        _entryPoint = entryPoint_;
     }
 
     modifier onlyEntryPoint() {
@@ -123,6 +123,11 @@ contract RollingAccount4337 is RollingAccount, IAccount {
         }
     }
 
+    /// @notice The EntryPoint this account trusts.
+    function entryPoint() public view virtual returns (address) {
+        return _entryPoint;
+    }
+
     /// @notice Digest the hot signer signs for a user operation.
     /// @param userOpHash Hash of the user operation as the EntryPoint computes it.
     /// @param nextRoot Root of tree `nonce + 1`, the first 32 bytes of the signature field.
@@ -133,6 +138,6 @@ contract RollingAccount4337 is RollingAccount, IAccount {
 
     /// @dev Revert unless the caller is the EntryPoint.
     function _onlyEntryPoint() private view {
-        if (msg.sender != entryPoint) revert OnlyEntryPoint();
+        if (msg.sender != entryPoint()) revert OnlyEntryPoint();
     }
 }

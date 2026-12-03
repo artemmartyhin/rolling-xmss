@@ -1,12 +1,12 @@
 # Static analysis
 
-Automated reports for the contracts under `src/accounts`, `src/libraries` and `src/interfaces`. They are tool output, not
+Automated reports for the contracts under `src/accounts`, `src/factory`, `src/libraries` and `src/interfaces`. They are tool output, not
 an audit: nobody has reviewed this code independently.
 
 | Tool | Version | Report | Open findings |
 |---|---|---|---|
 | Slither | 0.11.6 | [slither.md](slither.md) | 4 informational |
-| Aderyn | 0.1.9 | [aderyn.md](aderyn.md) | 1 high (by design), 1 low |
+| Aderyn | 0.1.9 | [aderyn.md](aderyn.md) | 3 high (1 by design, 2 false positives), 2 low |
 | `forge lint` | forge 1.8.1 | run locally | notes only |
 
 Aderyn 0.1.9 is an old release. Newer ones could not be installed for this run (the crate is yanked
@@ -16,8 +16,8 @@ a current version.
 Reproduce:
 
     slither . --filter-paths "lib/|test/|src/dojo/|bench/|script/" --checklist > audits/slither.md
-    aderyn . -i src/accounts,src/libraries,src/interfaces -o audits/aderyn.md
-    forge lint src/accounts src/libraries src/interfaces
+    aderyn . -i src/accounts,src/libraries,src/interfaces,src/factory -o audits/aderyn.md
+    forge lint src/accounts src/libraries src/interfaces src/factory
 
 ## Triage
 
@@ -32,6 +32,7 @@ Reproduce:
 | Hot leaves could in principle reach the recovery range | review | `RollingAccount` rejects leaves at or above `RECOVERY_BASE` |
 | Tests derived the recovery tree from the hot secret seed, so the "cold" key was not cold | review | Separate secret seed for recovery in tests, a test that the hot secret cannot recover, requirement documented |
 | Plain import | forge lint | Named import |
+| Factory emitted its event after calling the new clone | Slither, forge lint | Event first, then the call |
 | EntryPoint address not checked for zero | Slither, forge lint | `InvalidEntryPoint` check in the constructor |
 | Ignored result of the prefund transfer flagged as a redundant statement | Slither | Explicit `pop(call(...))` with the reason next to it |
 | Literal `32` for the root field of the signature | Aderyn | Named constant |
@@ -42,6 +43,9 @@ Reproduce:
 |---|---|---|
 | ETH is sent to an arbitrary destination; `execute` has no `msg.sender` check (Aderyn H-1) | Aderyn, Slither, forge lint | This is what an account does. Authorisation is the signature, which covers the callee, the value, the calldata, the chain, the account and the nonce. Anyone may relay |
 | Low-level call | Slither, forge lint | Needed to call an arbitrary callee and return its result without reverting |
+| Unprotected initializer, `RollingAccountClone.initialize` (Aderyn H-2) | Aderyn | It is protected by state, not by caller: it runs only on a clone whose root slot is still zero, only once, and the factory calls it in the transaction that creates the clone. The implementation itself refuses it |
+| `abi.encodePacked` with dynamic types before `keccak256`, `RollingAccountFactory._predict` (Aderyn H-1) | Aderyn | False positive: the packed values are one byte, an address and two 32-byte words, all of fixed length. This is the CREATE2 address formula |
+| `entryPoint()` could be external (Aderyn L-1) | Aderyn | False positive: the base contract calls it internally |
 | External calls in a loop, revert inside a loop (`runBatch`) | Slither, forge lint | A batch is a list of calls the owner signed, and a failing call must undo all of them |
 | No zero-address check on `to` | Slither, forge lint | The owner chooses the callee; a check would only restrict them |
 | Event emitted after the external call | Slither, forge lint | The event reports whether the call succeeded. State is final before the call, so re-entry cannot reuse the signature |

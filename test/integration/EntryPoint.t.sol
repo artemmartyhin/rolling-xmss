@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {RollingAccount4337} from "src/accounts/RollingAccount4337.sol";
+import {RollingAccountFactory} from "src/factory/RollingAccountFactory.sol";
 import {PackedUserOperation} from "src/interfaces/IAccount.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
@@ -90,6 +91,32 @@ contract EntryPointIntegrationTest is SignerTest {
         _sign(op2, 1, 0);
         _handle(op2);
         emit log_named_uint("handleOps, later operation with an empty inner call: whole transaction gas", _lastTxGas());
+    }
+
+    /// The same flow with an account made by the factory: a 131-byte clone instead of a full contract.
+    function test_clone_through_entry_point() public {
+        RollingAccountFactory factory = new RollingAccountFactory();
+        bytes32 recRoot = _tsRootWith(SK_COLD, RH, RBASE >> RH);
+        acct = RollingAccount4337(
+            payable(factory.createAccount(PS, _tsRoot(H, 0), uint8(H), recRoot, uint8(RH), address(EP)))
+        );
+        vm.deal(address(acct), 1 ether);
+
+        PackedUserOperation memory op = _op(_setCall(7), 2);
+        _sign(op, 0, 0);
+        _handle(op);
+        assertEq(target.last(), 7);
+
+        PackedUserOperation memory op2 =
+            _op(abi.encodeCall(RollingAccount4337.executeFromEntryPoint, (address(0xBEEF), 0, "")), 2);
+        _sign(op2, 1, 0);
+        _handle(op2);
+        uint256 gasUsed = _lastTxGas();
+        (, uint64 nonce,) = acct.state();
+        assertEq(nonce, 2);
+        emit log_named_uint(
+            "handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed
+        );
     }
 
     /// Two operations in a row: the second is signed by the tree the first one installed.
