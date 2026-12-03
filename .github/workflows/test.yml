@@ -19,12 +19,13 @@ jobs:
         working-directory: signer
         run: |
           cargo build --release
+          cargo test --release
           ./target/release/signer selftest
 
       - uses: foundry-rs/foundry-toolchain@v1
 
       - name: Check formatting
-        run: forge fmt --check src/libraries src/accounts src/interfaces test/unit test/integration test/utils bench/test
+        run: forge fmt --check src/libraries src/accounts src/interfaces test/unit test/integration test/utils bench/test script
 
       - name: Test
         run: forge test -vv

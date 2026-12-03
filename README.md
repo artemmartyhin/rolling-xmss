@@ -70,7 +70,8 @@ values only add calldata.
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/accounts/TreeAccount.sol` | earlier design: one tree of 2^h leaves, leaf counter, explicit rotation |
-| `signer/` | Rust signer and reference verifier |
+| `signer/` | Rust signer, reference verifier and a stateful wallet (`wallet-*` commands) |
+| `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
@@ -95,7 +96,7 @@ Switching the parameter set:
 
 ## Checks
 
-    forge fmt --check src/libraries src/accounts src/interfaces test/unit test/integration test/utils bench/test
+    forge fmt --check src/libraries src/accounts src/interfaces test/unit test/integration test/utils bench/test script
     forge lint src/accounts src/libraries src/interfaces
 
 Static analysis reports and the reasoning for every accepted finding are in [audits/](audits/README.md).
@@ -105,12 +106,13 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * The recovery tree is only as cold as its secret. The contract cannot tell whether the recovery keys were
   derived from the same secret seed as the hot ones; if they were, recovery protects against a stuck tree
   but not against a stolen hot signer.
-* The signer is a test tool. It takes the leaf index as an argument and keeps no state. A real signer
-  must persist its counter before it releases a signature.
+* The signer's wallet commands keep state and write it to disk before releasing a signature, but the
+  secret seed sits in the wallet file in the clear. It is a test tool, not a key store.
 * The account does not enforce a lifetime limit per seed, which the `ef` profiles assume.
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM, not with a bundler:
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
-  simulator. No EIP-8141 integration, no hardware signer, nothing deployed.
+  simulator. The deployment script has been run on a local fork of Sepolia, not on the live network.
+  No EIP-8141 integration, no hardware signer.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.
 * Open questions about the parameters: whether a 128-bit message digest is enough when the randomizer is
   a PRF of the secret seed, and whether the target sum (the largest one hit within 2^12 expected tries)

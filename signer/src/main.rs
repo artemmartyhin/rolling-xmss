@@ -7,8 +7,17 @@
 //!   signer ts-root <skSeed> <pubSeed> <height> <tree>              print TS-XMSS root (N bytes) of tree k
 //!   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>       print TS-XMSS signature bytes (hex), see ts.rs
 //!   signer ts-vectors <out_dir>                                     write ts.json
+//!
+//! Stateful wallet (wallet.rs). These are the commands to use for anything that touches a chain:
+//!   signer wallet-new <file> hot <height>                           new hot wallet with fresh random seeds
+//!   signer wallet-new <file> recovery <height> <pubSeed>            new recovery wallet: own secret, shared public seed
+//!   signer wallet-info <file>                                       print kind, pubSeed, height, transaction number
+//!   signer wallet-seed <file>                                       print the public seed (hex)
+//!   signer wallet-root <file> [tree]                                root of hot tree `tree` (or of the recovery tree)
+//!   signer wallet-sign <file> <chainNonce> <msg32>                  sign; the file is updated before the signature is printed
 mod ts;
 mod ts_params;
+mod wallet;
 use serde::Serialize;
 use sha3::{Digest, Keccak256};
 use std::fmt::Write as _;
@@ -278,10 +287,59 @@ fn vectors(out: &str) {
     eprintln!("wrote {out}/wots.json ({} vectors) and {out}/xmss.json ({} vectors), root {}", wv.len(), xv.len(), hx(&root));
 }
 
+fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
+    use std::path::Path;
+    let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| "missing argument".to_string());
+    let path = Path::new(arg(2)?);
+    match cmd {
+        "wallet-new" => {
+            if path.exists() {
+                return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
+            }
+            let kind = arg(3)?;
+            let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
+            let pub_seed: ts::Seed = if kind == "recovery" {
+                parse_seed(arg(5)?)
+            } else {
+                wallet::random32()?[..ts::SEED_LEN].try_into().unwrap()
+            };
+            let w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
+            w.save(path)?;
+            print!("{}", hx(&w.seed()?));
+        }
+        "wallet-info" => {
+            let w = wallet::Wallet::load(path)?;
+            println!("kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}", w.kind, w.profile, w.pub_seed, w.height, w.nonce, w.signed.len());
+        }
+        "wallet-seed" => {
+            print!("{}", hx(&wallet::Wallet::load(path)?.seed()?));
+        }
+        "wallet-root" => {
+            let w = wallet::Wallet::load(path)?;
+            let tree: u32 = a.get(3).map(|s| s.parse().map_err(|_| "bad tree")).transpose()?.unwrap_or(0);
+            print!("{}", hx(&w.root(tree)?));
+        }
+        "wallet-sign" => {
+            let mut w = wallet::Wallet::load(path)?;
+            let nonce: u64 = arg(3)?.parse().map_err(|_| "bad nonce")?;
+            let msg = parse32(arg(4)?);
+            print!("{}", hx(&w.sign(path, nonce, &msg)?));
+        }
+        _ => return Err("unknown wallet command".into()),
+    }
+    Ok(())
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(|s| s.as_str()) {
         Some("vectors") => vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
+        Some(c) if c.starts_with("wallet-") => {
+            if let Err(e) = wallet_cmd(c, &a) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("ts-vectors") => ts_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
         Some("ts-root") => {
             let (sk, ps, h, tree) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap());

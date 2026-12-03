@@ -10,3 +10,7 @@ docs/ethresearch_draft.md
 
 # the original exercise notes (Russian), kept local
 docs/dojo/
+
+# wallet files hold secret seeds
+wallets/
+broadcast/
