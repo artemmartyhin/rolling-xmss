@@ -73,6 +73,37 @@ abstract contract SignerTest is Test {
         return _signerWith(sk, "ts-sign", _seed(), h, leaf, msgHash, true);
     }
 
+    /// @dev FORS recovery key of the cold secret seed, left-aligned.
+    function _forsKey() internal returns (bytes32) {
+        return _forsKeyOf(SK_COLD);
+    }
+
+    /// @dev FORS recovery key of secret seed `sk` under the test's public seed.
+    function _forsKeyOf(bytes32 sk) internal returns (bytes32) {
+        string[] memory a = new string[](4);
+        a[0] = SIGNER;
+        a[1] = "fors-pk";
+        a[2] = vm.toString(sk);
+        a[3] = vm.toString(_seed());
+        return bytes32(vm.ffi(a));
+    }
+
+    /// @dev FORS signature of `msgHash` with the cold secret seed. No leaf, no counter: it needs no state.
+    function _forsSign(bytes32 msgHash) internal returns (bytes memory) {
+        return _forsSignWith(SK_COLD, msgHash);
+    }
+
+    /// @dev FORS signature of `msgHash` with secret seed `sk`.
+    function _forsSignWith(bytes32 sk, bytes32 msgHash) internal returns (bytes memory) {
+        string[] memory a = new string[](5);
+        a[0] = SIGNER;
+        a[1] = "fors-sign";
+        a[2] = vm.toString(sk);
+        a[3] = vm.toString(_seed());
+        a[4] = vm.toString(msgHash);
+        return vm.ffi(a);
+    }
+
     /// @dev Secret seed and public seed (SEED_LEN bytes) of epoch `epoch` of the hot keys.
     function _epochKeys(uint256 epoch) internal returns (bytes32 sk, bytes memory seed) {
         string[] memory a = new string[](5);

@@ -16,50 +16,46 @@ contract EntryPointStandIn {
 /// Accounts made by the factory: ERC-1167 clones that read their parameters from their own code.
 contract RollingAccountFactoryTest is SignerTest {
     uint8 constant H = 2;
-    uint8 constant RH = 3;
-    uint32 constant RBASE = 0x80000000;
 
     RollingAccountFactory factory;
     RollingAccountClone acct;
     Target target;
     address ep;
     bytes32 root0;
-    bytes32 recRoot;
+    bytes32 recKey;
 
     function setUp() public {
         ep = address(new EntryPointStandIn());
         factory = new RollingAccountFactory();
         root0 = _tsRoot(H, 0);
-        recRoot = _tsRootWith(SK_COLD, RH, RBASE >> RH);
-        acct = RollingAccountClone(payable(factory.createAccount(PS, root0, H, recRoot, RH, ep)));
+        recKey = _forsKey();
+        acct = RollingAccountClone(payable(factory.createAccount(PS, root0, H, recKey, ep)));
         target = new Target();
         vm.deal(address(acct), 1 ether);
     }
 
     function test_clone_is_small_and_knows_its_parameters() public view {
-        assertEq(address(acct).code.length, 131);
+        assertEq(address(acct).code.length, 130);
         assertEq(acct.pubSeed(), PS);
         assertEq(acct.height(), H);
-        assertEq(acct.recoveryRoot(), recRoot);
-        assertEq(acct.recoveryHeight(), RH);
+        assertEq(acct.recoveryKey(), recKey);
         assertEq(acct.entryPoint(), ep);
-        (bytes32 root, uint64 nonce, uint32 recNext) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, root0);
         assertEq(nonce, 0);
-        assertEq(recNext, RBASE);
     }
 
     function test_address_is_predictable_and_creation_is_idempotent() public {
-        assertEq(factory.getAddress(PS, root0, H, recRoot, RH, ep), address(acct));
-        assertEq(factory.createAccount(PS, root0, H, recRoot, RH, ep), address(acct));
+        assertEq(factory.getAddress(PS, root0, H, recKey, ep), address(acct));
+        assertEq(factory.createAccount(PS, root0, H, recKey, ep), address(acct));
 
         // different parameters, different account; funds can wait at the address before it exists
         bytes32 other = _tsRoot(H, 5);
-        address predicted = factory.getAddress(PS, other, H, recRoot, RH, ep);
+        address predicted = factory.getAddress(PS, other, H, recKey, ep);
         assertTrue(predicted != address(acct));
         assertEq(predicted.code.length, 0);
         vm.deal(predicted, 1 ether);
-        assertEq(factory.createAccount(PS, other, H, recRoot, RH, ep), predicted);
+        assertEq(factory.createAccount(PS, other, H, recKey, ep), predicted);
         assertEq(predicted.balance, 1 ether);
     }
 
@@ -72,17 +68,16 @@ contract RollingAccountFactoryTest is SignerTest {
             assertTrue(success);
             assertEq(target.last(), 100 + n);
         }
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 3);
     }
 
     function test_recover_through_a_clone() public {
         bytes32 r1 = _tsRoot(H, 1);
-        acct.recover(r1, _tsSignWith(SK_COLD, RH, RBASE, acct.recoverDigest(r1)));
-        (bytes32 root, uint64 nonce, uint32 recNext) = acct.state();
+        acct.recover(r1, _forsSign(acct.recoverDigest(r1)));
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, r1);
         assertEq(nonce, 1);
-        assertEq(recNext, RBASE + 1);
     }
 
     function test_user_operation_through_a_clone() public {
@@ -110,7 +105,7 @@ contract RollingAccountFactoryTest is SignerTest {
     /// Two accounts made from one implementation do not share anything.
     function test_clones_are_independent() public {
         bytes32 seed2 = keccak256("another seed");
-        RollingAccountClone b = RollingAccountClone(payable(factory.createAccount(seed2, root0, H, recRoot, RH, ep)));
+        RollingAccountClone b = RollingAccountClone(payable(factory.createAccount(seed2, root0, H, recKey, ep)));
         assertTrue(address(b) != address(acct));
         assertEq(b.pubSeed(), seed2);
 
@@ -133,18 +128,16 @@ contract RollingAccountFactoryTest is SignerTest {
 
     function test_factory_rejects_bad_parameters() public {
         vm.expectRevert(RollingAccountFactory.InvalidHeight.selector);
-        factory.createAccount(PS, root0, 9, recRoot, RH, ep);
-        vm.expectRevert(RollingAccountFactory.InvalidHeight.selector);
-        factory.createAccount(PS, root0, H, recRoot, 17, ep);
+        factory.createAccount(PS, root0, 9, recKey, ep);
         vm.expectRevert(RollingAccountFactory.InvalidEntryPoint.selector);
-        factory.createAccount(PS, root0, H, recRoot, RH, address(0));
+        factory.createAccount(PS, root0, H, recKey, address(0));
         vm.expectRevert(RollingAccountClone.ZeroRoot.selector);
-        factory.createAccount(PS, bytes32(0), H, recRoot, RH, ep);
+        factory.createAccount(PS, bytes32(0), H, recKey, ep);
     }
 
     /// What a clone costs to create and to use, as whole transactions.
     function test_gas_clone() public {
-        factory.createAccount(keccak256("gas seed"), root0, H, recRoot, RH, ep);
+        factory.createAccount(keccak256("gas seed"), root0, H, recKey, ep);
         emit log_named_uint("createAccount (clone): whole transaction gas", _lastTxGas());
 
         address to = address(0xBEEF);

@@ -28,6 +28,19 @@ uint256 constant TS_CHAINS_OFF = 28; // leaf(4) | rho
 uint256 constant TS_SIG_FIXED = 540; // ... | chain values
 uint256 constant TS_LEAF_LEN = 544; // tweak | chain ends
 uint256 constant TS_CHAINS_LEN = 512; // all chain values of a signature
+
+// Recovery key (TSFORS.sol): tweak types 4..7, c is the byte after b.
+uint256 constant TS_C_SHIFT = 48;
+uint256 constant TS_TYPE_FORS_LEAF = 0x4000000000000000000000000000000;
+uint256 constant TS_TYPE_FORS_NODE = 0x5000000000000000000000000000000;
+uint256 constant TS_TYPE_FORS_ROOTS = 0x6000000000000000000000000000000;
+uint256 constant TS_TYPE_FORS_MSG = 0x7000000000000000000000000000000;
+uint256 constant TS_FORS_K = 16; // trees
+uint256 constant TS_FORS_A = 12; // height of each tree
+uint256 constant TS_FORS_IDX_SHIFT = 244;
+uint256 constant TS_FORS_SIG = 3352; // rho | K x (secret leaf value | A siblings)
+uint256 constant TS_FORS_ROOTS_LEN = 288; // tweak | K roots
+uint256 constant TS_FORS_MSG_LEN = 88; // tweak | rho | msgHash
 uint256 constant TS_MSG_OFF = 56; // tweak | rho | msgHash
 uint256 constant TS_MSG_LEN = 88;
 uint256 constant TS_CHAIN_IN = 48; // tweak | x

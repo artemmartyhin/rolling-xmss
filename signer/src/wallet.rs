@@ -8,17 +8,18 @@
 //!   hot       transaction number n is signed by a leaf of tree n (leaves n << h .. (n+1) << h). The
 //!             leaves of a tree are a budget for signing DIFFERENT messages for the same n. Asking again
 //!             for a message already signed returns the same signature and spends nothing.
-//!   recovery  a single tree of 2^h leaves starting at RECOVERY_BASE, used strictly in order.
+//!   recovery  a FORS key (fors.rs). It has no state that matters for safety: the message decides what a
+//!             signature reveals. The file only counts the different messages signed, because the key
+//!             weakens gradually once there are more than FORS_SIGS of them.
 //!
 //! The secret seed sits in the file in the clear. That is fine for a test tool and not for real funds.
+use crate::fors;
 use crate::ts;
 use crate::H;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-
-pub const RECOVERY_BASE: u32 = 0x8000_0000;
 
 /// Entry of `signed` that stands for "this leaf may have signed something; nobody knows what".
 pub const UNKNOWN: &str = "unknown";
@@ -36,7 +37,7 @@ pub struct Wallet {
     /// hot: transaction number the entries of `signed` belong to. recovery: unused.
     pub nonce: u64,
     /// Messages already signed, as hex. hot: for transaction `nonce`, position = leaf offset in the tree.
-    /// recovery: all of them, position = leaf offset from RECOVERY_BASE.
+    /// recovery: every different message signed so far.
     pub signed: Vec<String>,
     /// Randomizer used for each entry of `signed`. Signing a message again must reproduce the very same
     /// signature: the same leaf with another randomizer would be a second, different one-time signature.
@@ -81,23 +82,15 @@ impl Wallet {
     ///   hot       all leaves of the tree of the current transaction number are treated as spent. The
     ///             wallet cannot sign until the chain moves on, by a pending transaction landing or by
     ///             the recovery wallet installing the next root.
-    ///   recovery  every leaf below the on-chain counter is spent for certain; `margin` more are skipped
-    ///             for signatures that were made but never landed. The account accepts any recovery leaf
-    ///             at or above its counter, so skipping costs nothing but leaves.
-    pub fn restore(kind: &str, height: u32, sk_seed: H, pub_seed: ts::Seed, chain: u64, margin: u32) -> Result<Wallet, String> {
+    ///   recovery  nothing to reconstruct: a FORS key signs from its seed alone. The count of earlier
+    ///             signatures is lost, which only matters for the advice about FORS_SIGS.
+    pub fn restore(kind: &str, height: u32, sk_seed: H, pub_seed: ts::Seed, chain_nonce: u64) -> Result<Wallet, String> {
         let mut w = Wallet::new(kind, height, sk_seed, pub_seed)?;
-        let spent = if kind == "recovery" {
-            let used = chain.checked_sub(RECOVERY_BASE as u64).ok_or("the recovery counter on chain starts at 2^31")?;
-            used + margin as u64
-        } else {
-            w.nonce = chain;
-            1u64 << height
-        };
-        if spent > 1u64 << height {
-            return Err("nothing left in this tree after the safety margin".into());
+        if kind == "hot" {
+            w.nonce = chain_nonce;
+            w.signed = vec![UNKNOWN.to_string(); 1usize << height];
+            w.rhos = vec![String::new(); 1usize << height];
         }
-        w.signed = vec![UNKNOWN.to_string(); spent as usize];
-        w.rhos = vec![String::new(); spent as usize];
         Ok(w)
     }
 
@@ -127,19 +120,18 @@ impl Wallet {
         unhex::<{ ts::SEED_LEN }>(&self.pub_seed)
     }
 
-    /// Secret seed, public seed and first leaf index for the tree of transaction number `nonce`
-    /// (a recovery wallet has one tree, in epoch 0).
+    /// Secret seed, public seed and first leaf index for the tree of transaction number `nonce`.
     fn tree_of(&self, nonce: u64) -> Result<(H, ts::Seed, u32), String> {
-        if self.kind == "recovery" {
-            return Ok((self.sk()?, self.seed()?, RECOVERY_BASE));
-        }
         let (epoch, tree) = ts::locate(nonce, self.height);
         let (sk, seed) = ts::epoch_keys(&self.sk()?, &self.seed()?, epoch);
         Ok((sk, seed, tree << self.height))
     }
 
-    /// Root of the hot tree of transaction number `nonce`, or of the recovery tree (argument ignored).
+    /// Root of the hot tree of transaction number `nonce`, or the FORS recovery key (argument ignored).
     pub fn root(&self, nonce: u64) -> Result<ts::V, String> {
+        if self.kind == "recovery" {
+            return Ok(fors::public_key(&self.sk()?, &self.seed()?));
+        }
         let (sk, seed, base) = self.tree_of(nonce)?;
         Ok(ts::root(&sk, &seed, self.height, base >> self.height))
     }
@@ -175,6 +167,9 @@ impl Wallet {
     /// wallet). The leaf and the randomizer are written to `path` and flushed before the signature is
     /// computed; asking again for the same message reproduces the same signature and spends nothing.
     pub fn sign(&mut self, path: &Path, chain_nonce: u64, msg: &H) -> Result<Vec<u8>, String> {
+        if self.kind == "recovery" {
+            return self.sign_recovery(path, msg);
+        }
         let mut changed = self.sync(chain_nonce)?;
         let (sk, seed, base) = self.tree_of(self.nonce)?;
         let (leaf, rho) = match self.position(msg) {
@@ -187,14 +182,10 @@ impl Wallet {
             None => {
                 let capacity = 1usize << self.height;
                 if self.signed.len() >= capacity {
-                    return Err(if self.kind == "recovery" {
-                        "the recovery tree is used up".to_string()
-                    } else {
-                        format!(
-                            "all {capacity} one-time keys for transaction {} have signed different messages.                              Send one of those, or use the recovery wallet",
-                            self.nonce
-                        )
-                    });
+                    return Err(format!(
+                        "all {capacity} one-time keys for transaction {} have signed different messages; send one of those, or use the recovery wallet",
+                        self.nonce
+                    ));
                 }
                 let leaf = base + self.signed.len() as u32;
                 let (rho, _) = ts::try_find_rho(&sk, &seed, leaf, msg, 0)
@@ -209,6 +200,27 @@ impl Wallet {
             self.save(path)?;
         }
         Ok(ts::sign_with_rho(&sk, &seed, self.height, leaf, msg, &rho))
+    }
+}
+
+impl Wallet {
+    /// FORS signature of `msg`. Nothing here is needed for safety: the same message always gives the same
+    /// signature, and a new message reveals a little more of the key. The file keeps count because past
+    /// FORS_SIGS different messages the key drops below full strength, and the owner should know.
+    fn sign_recovery(&mut self, path: &Path, msg: &H) -> Result<Vec<u8>, String> {
+        if self.position(msg).is_none() {
+            if self.signed.len() >= crate::ts_params::FORS_SIGS {
+                return Err(format!(
+                    "this recovery key has signed {} different messages, the number it keeps full strength for. \
+                     Move the account to a new recovery key instead of signing more with this one",
+                    self.signed.len()
+                ));
+            }
+            self.signed.push(hx(msg));
+            self.rhos.push(String::new());
+            self.save(path)?;
+        }
+        Ok(fors::sign(&self.sk()?, &self.seed()?, msg))
     }
 }
 
@@ -290,7 +302,7 @@ mod tests {
     #[test]
     fn a_restored_hot_wallet_waits_for_the_chain_to_move() {
         let p = tmp("restore");
-        let mut w = Wallet::restore("hot", 2, [7; 32], [9; ts::SEED_LEN], 5, 0).unwrap();
+        let mut w = Wallet::restore("hot", 2, [7; 32], [9; ts::SEED_LEN], 5).unwrap();
         // transaction 5 may have been signed with any of its four leaves before the state was lost
         assert!(w.sign(&p, 5, &msg(1)).is_err());
         // once the chain is at 6 the wallet knows that tree is untouched
@@ -301,13 +313,26 @@ mod tests {
     }
 
     #[test]
-    fn a_restored_recovery_wallet_skips_what_may_have_been_used() {
-        let p = tmp("restore-r");
-        // the chain says two recovery leaves were accepted; one more may have been signed and lost
-        let mut r = Wallet::restore("recovery", 3, [8; 32], [9; ts::SEED_LEN], RECOVERY_BASE as u64 + 2, 1).unwrap();
-        assert_eq!(leaf_of(&r.sign(&p, 0, &msg(1)).unwrap()), RECOVERY_BASE + 3);
-        // a tree with nothing left after the margin is refused outright
-        assert!(Wallet::restore("recovery", 1, [8; 32], [9; ts::SEED_LEN], RECOVERY_BASE as u64 + 2, 1).is_err());
+    fn a_recovery_wallet_needs_no_state() {
+        let p = tmp("rec");
+        let mut r = Wallet::new("recovery", 0, [8; 32], [9; ts::SEED_LEN]).unwrap();
+        let pk = r.root(0).unwrap();
+        let s1 = r.sign(&p, 0, &msg(1)).unwrap();
+        assert!(fors::verify(&r.seed().unwrap(), &pk, &msg(1), &s1));
+        assert_eq!(r.sign(&p, 0, &msg(1)).unwrap(), s1);
+        assert_eq!(r.signed.len(), 1);
+
+        // a wallet rebuilt from the seeds, knowing nothing of the past, produces the same signature
+        let mut again = Wallet::restore("recovery", 0, [8; 32], [9; ts::SEED_LEN], 0).unwrap();
+        assert_eq!(again.root(0).unwrap(), pk);
+        assert_eq!(again.sign(&tmp("rec2"), 0, &msg(1)).unwrap(), s1);
+
+        // the count is advice, enforced so that it is not ignored by accident
+        for i in 2..=crate::ts_params::FORS_SIGS as u8 {
+            r.sign(&p, 0, &msg(i)).unwrap();
+        }
+        assert!(r.sign(&p, 0, &msg(200)).is_err());
+        assert_eq!(r.sign(&p, 0, &msg(1)).unwrap(), s1);
     }
 
     #[test]
@@ -324,20 +349,10 @@ mod tests {
     }
 
     #[test]
-    fn signatures_verify_and_recovery_wallet_counts_up() {
-        let p = tmp("rec");
+    fn hot_signatures_verify() {
+        let p = tmp("ver");
         let mut w = hot(2);
         let sig = w.sign(&p, 3, &msg(1)).unwrap();
         assert!(ts::verify(&w.seed().unwrap(), 2, &w.root(3).unwrap(), &msg(1), &sig));
-
-        let mut r = Wallet::new("recovery", 2, [8; 32], [9; ts::SEED_LEN]).unwrap();
-        let s0 = r.sign(&p, 0, &msg(1)).unwrap();
-        let s1 = r.sign(&p, 0, &msg(2)).unwrap();
-        assert_eq!(leaf_of(&s0), RECOVERY_BASE);
-        assert_eq!(leaf_of(&s1), RECOVERY_BASE + 1);
-        assert!(ts::verify(&r.seed().unwrap(), 2, &r.root(0).unwrap(), &msg(2), &s1));
-        r.sign(&p, 0, &msg(3)).unwrap();
-        r.sign(&p, 0, &msg(4)).unwrap();
-        assert!(r.sign(&p, 0, &msg(5)).is_err());
     }
 }

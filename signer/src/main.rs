@@ -9,20 +9,24 @@
 //!   signer ts-vectors <out_dir>                                     write ts.json
 //!   signer ts-fuzz <count> <seed>                                   random valid and damaged signatures with the reference verdict, JSON
 //!   signer ts-fuzz-case <seed> <i>                                  case i of that sequence, abi-encoded for a Solidity test
+//!   signer fors-pk <skSeed> <pubSeed>                               print the FORS recovery key (N bytes)
+//!   signer fors-sign <skSeed> <pubSeed> <msg32>                     print a FORS signature; needs no state
+//!   signer fors-vectors <out_dir>                                   write fors.json
 //!   signer ts-epoch <skSeed> <pubSeed> <epoch>                      print the secret and public seed of an epoch, abi-encoded
 //!
 //!   signer cost <height> [samples]                                  count the hashes the signer needs per transaction
 //!
 //! Stateful wallet (wallet.rs). These are the commands to use for anything that touches a chain:
 //!   signer wallet-new <file> hot <height>                           new hot wallet with fresh random seeds
-//!   signer wallet-new <file> recovery <height> <pubSeed>            new recovery wallet: own secret, shared public seed
+//!   signer wallet-new <file> recovery <pubSeed>                     new recovery wallet: own secret, shared public seed
 //!   signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce>
-//!   signer wallet-restore <file> recovery <height> <skSeed> <pubSeed> <chainRecoveryNext> [margin]
+//!   signer wallet-restore <file> recovery <skSeed> <pubSeed>
 //!                                                                   rebuild a wallet from its seeds; see wallet.rs
 //!   signer wallet-info <file>                                       print kind, pubSeed, height, transaction number
 //!   signer wallet-seed <file>                                       print the public seed (hex)
 //!   signer wallet-root <file> [nonce]                               root of the hot tree of transaction `nonce` (or of the recovery tree)
 //!   signer wallet-sign <file> <chainNonce> <msg32>                  sign; the file is updated before the signature is printed
+mod fors;
 mod ts;
 mod ts_params;
 mod wallet;
@@ -302,6 +306,37 @@ fn vectors(out: &str) {
     eprintln!("wrote {out}/wots.json ({} vectors) and {out}/xmss.json ({} vectors), root {}", wv.len(), xv.len(), hx(&root));
 }
 
+#[derive(Serialize)]
+struct ForsVec { name: String, pubSeed: String, pk: String, msg: String, sigBytes: String, valid: bool }
+
+fn fors_vectors(out: &str) {
+    let sk = det("fors-sk", 1); let ps = det_seed("fors-pub", 1);
+    let pk = fors::public_key(&sk, &ps);
+    let mut v = vec![];
+    let mut push = |name: &str, ps: ts::Seed, pk: ts::V, msg: H, sig: Vec<u8>, valid: bool| {
+        assert_eq!(fors::verify(&ps, &pk, &msg, &sig), valid, "{name}");
+        v.push(ForsVec { name: name.into(), pubSeed: hx(&ps), pk: hx(&pk), msg: hx(&msg), sigBytes: hx(&sig), valid });
+    };
+    for i in 0..4u32 {
+        let msg = det("fors-msg", i);
+        push(&format!("ok_{i}"), ps, pk, msg, fors::sign(&sk, &ps, &msg), true);
+    }
+    let m0 = det("fors-msg", 0);
+    let good = fors::sign(&sk, &ps, &m0);
+    push("bad_wrong_msg", ps, pk, det("fors-msg", 1), good.clone(), false);
+    { let mut s = good.clone(); s[0] ^= 1; push("bad_randomizer", ps, pk, m0, s, false); }
+    { let mut s = good.clone(); s[ts::RHO_LEN] ^= 1; push("bad_secret_value", ps, pk, m0, s, false); }
+    { let mut s = good.clone(); let n = s.len(); s[n - 1] ^= 1; push("bad_last_sibling", ps, pk, m0, s, false); }
+    { let mut s = good.clone(); s.truncate(s.len() - 1); push("bad_length", ps, pk, m0, s, false); }
+    { // another key under the same public seed
+        let other = fors::public_key(&det("fors-sk", 2), &ps);
+        push("bad_other_key", ps, other, m0, good.clone(), false);
+    }
+    { let mut p2 = ps; p2[0] ^= 1; push("bad_other_seed", p2, pk, m0, good.clone(), false); }
+    std::fs::write(format!("{out}/fors.json"), serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    eprintln!("wrote {out}/fors.json ({} vectors, profile {})", v.len(), ts::PROFILE);
+}
+
 /// One case of the differential test: a signature, valid or damaged in one of several ways, together
 /// with what the reference verifier says about it. Deterministic in (seed, i).
 struct FuzzCase { ps: ts::Seed, height: u32, root: ts::V, msg: H, sig: Vec<u8>, valid: bool }
@@ -346,11 +381,10 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
                 return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
             }
             let kind = arg(3)?;
-            let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
-            let pub_seed: ts::Seed = if kind == "recovery" {
-                parse_seed(arg(5)?)
+            let (height, pub_seed): (u32, ts::Seed) = if kind == "recovery" {
+                (0, parse_seed(arg(4)?))
             } else {
-                wallet::random32()?[..ts::SEED_LEN].try_into().unwrap()
+                (arg(4)?.parse().map_err(|_| "bad height")?, wallet::random32()?[..ts::SEED_LEN].try_into().unwrap())
             };
             let w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
             w.save(path)?;
@@ -361,12 +395,15 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
                 return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
             }
             let kind = arg(3)?;
-            let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
-            let chain: u64 = arg(7)?.parse().map_err(|_| "bad chain value")?;
-            let margin: u32 = a.get(8).map(|s| s.parse().map_err(|_| "bad margin")).transpose()?.unwrap_or(1);
-            let w = wallet::Wallet::restore(kind, height, parse32(arg(5)?), parse_seed(arg(6)?), chain, margin)?;
+            let w = if kind == "recovery" {
+                wallet::Wallet::restore(kind, 0, parse32(arg(4)?), parse_seed(arg(5)?), 0)?
+            } else {
+                let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
+                let nonce: u64 = arg(7)?.parse().map_err(|_| "bad transaction number")?;
+                wallet::Wallet::restore(kind, height, parse32(arg(5)?), parse_seed(arg(6)?), nonce)?
+            };
             w.save(path)?;
-            println!("restored; {} leaves are treated as spent", w.signed.len());
+            println!("restored; {} one-time keys are treated as spent", w.signed.len());
         }
         "wallet-info" => {
             let w = wallet::Wallet::load(path)?;
@@ -458,6 +495,9 @@ fn main() {
             out += &"00".repeat((32 - c.sig.len() % 32) % 32);
             print!("{out}");
         }
+        Some("fors-pk") => print!("{}", hx(&fors::public_key(&parse32(&a[2]), &parse_seed(&a[3])))),
+        Some("fors-sign") => print!("{}", hx(&fors::sign(&parse32(&a[2]), &parse_seed(&a[3]), &parse32(&a[4])))),
+        Some("fors-vectors") => fors_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
         Some("ts-epoch") => {
             let (sk, ps, e) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap());
             let (sk_e, ps_e) = ts::epoch_keys(&sk, &ps, e);

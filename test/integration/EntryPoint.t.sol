@@ -23,8 +23,6 @@ interface IEntryPoint {
 contract EntryPointIntegrationTest is SignerTest {
     IEntryPoint constant EP = IEntryPoint(0x0000000071727De22E5E9d8BAf0edAc6f37da032);
     uint32 constant H = 2;
-    uint32 constant RH = 3;
-    uint32 constant RBASE = 0x80000000;
     address payable constant BUNDLER = payable(address(0xB0B));
 
     RollingAccount4337 acct;
@@ -32,7 +30,7 @@ contract EntryPointIntegrationTest is SignerTest {
 
     function setUp() public {
         vm.etch(address(EP), vm.parseBytes(vm.trim(vm.readFile("test/fixtures/EntryPoint_v0.7.0.hex"))));
-        acct = new RollingAccount4337(PS, _tsRoot(H, 0), H, _tsRootWith(SK_COLD, RH, RBASE >> RH), RH, address(EP));
+        acct = new RollingAccount4337(PS, _tsRoot(H, 0), H, _forsKey(), address(EP));
         target = new Target();
         vm.deal(address(acct), 1 ether);
         vm.deal(BUNDLER, 1 ether);
@@ -76,7 +74,7 @@ contract EntryPointIntegrationTest is SignerTest {
         uint256 gasUsed = _lastTxGas();
 
         assertEq(target.last(), 7);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, _tsRoot(H, 1));
         assertEq(nonce, 1);
         assertEq(EP.getNonce(address(acct), 0), 1);
@@ -94,13 +92,10 @@ contract EntryPointIntegrationTest is SignerTest {
         emit log_named_uint("handleOps, later operation with an empty inner call: whole transaction gas", _lastTxGas());
     }
 
-    /// The same flow with an account made by the factory: a 131-byte clone instead of a full contract.
+    /// The same flow with an account made by the factory: a 130-byte clone instead of a full contract.
     function test_clone_through_entry_point() public {
         RollingAccountFactory factory = new RollingAccountFactory();
-        bytes32 recRoot = _tsRootWith(SK_COLD, RH, RBASE >> RH);
-        acct = RollingAccount4337(
-            payable(factory.createAccount(PS, _tsRoot(H, 0), uint8(H), recRoot, uint8(RH), address(EP)))
-        );
+        acct = RollingAccount4337(payable(factory.createAccount(PS, _tsRoot(H, 0), uint8(H), _forsKey(), address(EP))));
         vm.deal(address(acct), 1 ether);
 
         PackedUserOperation memory op = _op(_setCall(7), 2);
@@ -113,7 +108,7 @@ contract EntryPointIntegrationTest is SignerTest {
         _sign(op2, 1, 0);
         _handle(op2);
         uint256 gasUsed = _lastTxGas();
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 2);
         emit log_named_uint(
             "handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed
@@ -152,7 +147,7 @@ contract EntryPointIntegrationTest is SignerTest {
         _sign(b, 1, 0);
         _handle(b);
         assertEq(target.last(), 2);
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 2);
     }
 
@@ -181,7 +176,7 @@ contract EntryPointIntegrationTest is SignerTest {
         vm.prank(BUNDLER, BUNDLER);
         vm.expectRevert();
         EP.handleOps(ops, BUNDLER);
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 0);
     }
 
@@ -193,7 +188,7 @@ contract EntryPointIntegrationTest is SignerTest {
         PackedUserOperation memory op = _op(cd, 2);
         _sign(op, 0, 0);
         _handle(op);
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 1);
         assertEq(EP.getNonce(address(acct), 0), 1);
     }

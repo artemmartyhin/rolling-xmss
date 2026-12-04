@@ -19,8 +19,11 @@ cryptographer. Do not put funds behind it.**
   many keys and derives a fresh seed for each epoch, so it never runs out and no seed is overused.
 * The chain is the signer's state: the account stores one slot, root and nonce. The nonce is the tree
   index, so there is no leaf bitmap and no rotation transaction, and the signer never builds a big tree.
-* A cold recovery tree installs a new root if a tree gets stuck or the hot signer loses its state. Its keys
-  must come from a secret seed of their own, stored apart from the hot one.
+* The one unavoidable cost of short hash-based signatures is state: the signer must remember which keys
+  it has used. Here that state is only an optimisation. The recovery key is FORS, the few-time scheme
+  inside SLH-DSA, which needs no state at all, so an account can always be brought back from its seeds:
+  short signatures every day, a stateless one for the bad day. The recovery key must come from a secret
+  of its own, stored apart from the hot one.
 
 ## Numbers
 
@@ -28,15 +31,15 @@ Whole transaction (21,000 base and calldata included, empty inner call), `Rollin
 
 | Profile | Hash bytes | Signature | Gas |
 |---|---|---|---|
-| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,318 |
-| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,550 |
-| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,351 |
+| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,319 |
+| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,551 |
+| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,352 |
 
 The two profiles rest on different assumptions about the hash, not on different known attacks. What each
 one gives, term by term, is in [docs/SECURITY.md](docs/SECURITY.md); `python tools/security_bounds.py l1`
 prints it.
 
-Several calls can share one signature: `executeBatch` with two calls costs 75,402 gas, against 134,636
+Several calls can share one signature: `executeBatch` with two calls costs 75,357 gas, against 134,638
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
@@ -44,7 +47,7 @@ number of expected tries; a higher target means fewer chain steps on chain:
 
 | Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
 |---|---|---|
-| 2^12 (default) | 166 | 67,318 |
+| 2^12 (default) | 166 | 67,319 |
 | 2^16 | 145 | 65,590 |
 | 2^20 (about one second per signature on a laptop) | 128 | 64,150 |
 
@@ -55,14 +58,14 @@ Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `
 
 | What | Gas |
 |---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,759 |
-| `handleOps` with one user operation, empty inner call, steady state | 113,232 |
-| `handleOps`, first operation of an account, inner call writing storage | 192,485 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,736 |
+| `handleOps` with one user operation, empty inner call, steady state | 113,209 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,462 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 |
 
 The post-quantum signature adds about 34,000 gas to a user operation, 44% over the leanest ECDSA account
 that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). Under Amsterdam
-rules the two cost 135,832 and 93,357.
+rules the two cost 135,809 and 93,357.
 
 On the live Sepolia network (2026-12-03) the factory is at `0xda576f1af4b24fe68be0639897d1ae52a7f31b3c` and
 an account made by it at `0xfAb6ef8029F96963edD7982d7511C583727EA489`. Creating the account cost 535,167
@@ -71,19 +74,23 @@ much higher than the local EVM used for the table above. Details and transaction
 are in [docs/TESTNET.md](docs/TESTNET.md).
 
 Creating an account. Deploying the full contract costs about 1.6 million gas under the old rules and
-11 million under Amsterdam's. `RollingAccountFactory` makes 131-byte clones instead, which read their
+11 million under Amsterdam's. `RollingAccountFactory` makes 130-byte clones instead, which read their
 parameters from their own code:
 
 | | Old rules | Amsterdam rules |
 |---|---|---|
-| Create an account through the factory | 114,527 | 536,207 |
-| `execute` through a clone (direct account: 67,318 / 69,818) | 70,428 | 73,428 |
-| `handleOps` through a clone, steady state | 116,876 | 140,176 |
+| Create an account through the factory | 111,888 | 531,338 |
+| `execute` through a clone (direct account: 67,319 / 69,818) | 70,428 | 73,428 |
+| `handleOps` through a clone, steady state | 116,841 | 140,141 |
 
 A clone pays about 3,100 gas per transaction for the delegate call. Its address is known before it exists.
 
+Recovery, the stateless path: a FORS signature is 3,352 bytes and `recover` costs 156,340 gas as a whole
+transaction (236,440 under Amsterdam rules), almost all of it the price of the bytes. It is the rare
+operation: a stuck tree or a lost wallet file.
+
 Under the gas rules of the Amsterdam upgrade (`FOUNDRY_PROFILE=amsterdam forge test`, the rules the live
-Sepolia network applies) a direct `execute` costs 69,818 and a steady-state `handleOps` 135,832. The
+Sepolia network applies) a direct `execute` costs 69,818 and a steady-state `handleOps` 135,809. The
 account writes one existing storage slot per transaction and creates no state, so the upgrade's higher
 price for state creation barely touches it.
 
@@ -107,9 +114,10 @@ values only add calldata.
 
 | Path | What |
 |---|---|
-| `src/libraries/TSXMSS.sol` | the verifier (Yul) |
+| `src/libraries/TSXMSS.sol` | the verifier of the everyday signatures (Yul) |
+| `src/libraries/TSFORS.sol` | the verifier of the stateless recovery key (Yul) |
 | `src/libraries/TSParams.sol`, `signer/src/ts_params.rs` | parameter set, generated by `tools/profile.py` |
-| `src/accounts/RollingAccount.sol` | account with one small tree per transaction, batches and a recovery tree |
+| `src/accounts/RollingAccount.sol` | account with one small tree per transaction, batches and a stateless recovery key |
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
@@ -152,9 +160,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 
 ## Known gaps
 
-* The recovery tree is only as cold as its secret. The contract cannot tell whether the recovery keys were
-  derived from the same secret seed as the hot ones; if they were, recovery protects against a stuck tree
-  but not against a stolen hot signer.
+* The recovery key is only as cold as its secret. The contract cannot tell whether it was derived from
+  the same secret seed as the hot keys; if it was, recovery protects against a stuck tree but not against
+  a stolen hot signer.
 * The signer's wallet commands keep state and write it to disk before releasing a signature, but the
   secret seed sits in the wallet file in the clear. It is a test tool, not a key store.
 * The account does not enforce a lifetime limit per seed, which the `ef` profiles assume.
@@ -168,6 +176,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   candidates from one PRF output does not weaken the bound. Under the proof of ePrint 2025/055 as written,
   the `l1` profile gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under the
   multi-target assumption that SLH-DSA also relies on.
-* A lost wallet file can be rebuilt from the seeds (`signer wallet-restore`), but the rebuilt wallet has
-  to assume that every key of the current tree was used, so it cannot sign until the chain moves on,
-  which normally means one use of the recovery wallet.
+* The scheme is stateful for everyday use. A hot wallet run from one file on two devices at once, or a
+  bug in the signer, can make a one-time key sign twice; nothing on chain can prevent that. Losing the
+  wallet file is not in this class: `signer wallet-restore` rebuilds it from the seeds, the rebuilt
+  wallet assumes every key of the current tree was used, and one `recover` moves the account on.
+* The recovery key keeps full strength for 16 recoveries (128 bits; 112 at 32, 96 at 64). There is no way
+  yet to replace it with a fresh one.

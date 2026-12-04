@@ -10,8 +10,6 @@ import {Target} from "test/utils/Target.sol";
 /// RollingAccount: one tree of 2^H leaves per transaction, next root committed in every transaction.
 contract RollingAccountTest is SignerTest {
     uint32 constant H = 2; // 4 leaves per transaction
-    uint32 constant RH = 3; // 8 recoveries
-    uint32 constant RBASE = 0x80000000;
 
     RollingAccount acct;
     Target target;
@@ -25,13 +23,12 @@ contract RollingAccountTest is SignerTest {
         return _tsSign(H, leaf, msgHash);
     }
 
-    function _signRecovery(uint32 offset, bytes32 msgHash) internal returns (bytes memory) {
-        return _tsSignWith(SK_COLD, RH, RBASE + offset, msgHash);
+    function _signRecovery(bytes32 msgHash) internal returns (bytes memory) {
+        return _forsSign(msgHash);
     }
 
     function setUp() public {
-        bytes32 rec = _tsRootWith(SK_COLD, RH, RBASE >> RH);
-        acct = new RollingAccount(PS, _root(0), H, rec, RH);
+        acct = new RollingAccount(PS, _root(0), H, _forsKey());
         target = new Target();
         vm.deal(address(acct), 1 ether);
     }
@@ -48,7 +45,7 @@ contract RollingAccountTest is SignerTest {
         for (uint64 n = 0; n < 5; n++) {
             assertTrue(_exec(n, uint32(n % 4), 100 + n));
             assertEq(target.last(), 100 + n);
-            (bytes32 root, uint64 nonce,) = acct.state();
+            (bytes32 root, uint64 nonce) = acct.state();
             assertEq(nonce, n + 1);
             assertEq(root, _root(n + 1));
         }
@@ -98,7 +95,7 @@ contract RollingAccountTest is SignerTest {
         bytes memory sig = _sign(0, acct.digest(address(target), 0, data, next));
         (bool success,) = acct.execute(address(target), 0, data, next, sig);
         assertFalse(success);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, next);
         assertEq(nonce, 1);
         assertTrue(_exec(1, 0, 5));
@@ -113,16 +110,15 @@ contract RollingAccountTest is SignerTest {
         acct.execute(address(target), 0, data, next, sig);
     }
 
-    /// All four leaves of tree 1 are spent on messages that never land: the cold tree skips to tree 2.
+    /// All four leaves of tree 1 are spent on messages that never land: the recovery key skips to tree 2.
     function test_recovery_skips_a_stuck_tree() public {
         assertTrue(_exec(0, 0, 1));
 
         bytes32 r2 = _root(2);
-        acct.recover(r2, _signRecovery(0, acct.recoverDigest(r2)));
-        (bytes32 root, uint64 nonce, uint32 recNext) = acct.state();
+        acct.recover(r2, _signRecovery(acct.recoverDigest(r2)));
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, r2);
         assertEq(nonce, 2);
-        assertEq(recNext, RBASE + 1);
 
         // tree 1 is dead, tree 2 works
         bytes memory data = abi.encodeCall(Target.set, (9));
@@ -134,20 +130,26 @@ contract RollingAccountTest is SignerTest {
         assertEq(target.last(), 9);
     }
 
-    function test_recovery_leaf_is_one_time() public {
+    /// The recovery key keeps no counter. A recovery signature works once because the nonce is in the
+    /// digest, and the same key recovers again later with nothing remembered in between.
+    function test_recovery_needs_no_state_and_cannot_be_replayed() public {
         bytes32 r1 = _root(1);
-        acct.recover(r1, _signRecovery(2, acct.recoverDigest(r1)));
+        bytes memory sig = _signRecovery(acct.recoverDigest(r1));
+        acct.recover(r1, sig);
 
-        // a fresh, valid recovery signature with a burned leaf (same or lower) is rejected
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.recover(r1, sig);
+
+        // a recovery signed for one new root does not install another
         bytes32 r2 = _root(2);
-        bytes memory again = _signRecovery(2, acct.recoverDigest(r2));
-        vm.expectRevert(abi.encodeWithSelector(RollingAccount.RecoveryLeafSpent.selector, RBASE + 2, RBASE + 3));
-        acct.recover(r2, again);
-        bytes memory lower = _signRecovery(1, acct.recoverDigest(r2));
-        vm.expectRevert(abi.encodeWithSelector(RollingAccount.RecoveryLeafSpent.selector, RBASE + 1, RBASE + 3));
-        acct.recover(r2, lower);
+        bytes memory forR2 = _signRecovery(acct.recoverDigest(r2));
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.recover(_root(3), forR2);
 
-        acct.recover(r2, _signRecovery(3, acct.recoverDigest(r2)));
+        acct.recover(r2, forR2);
+        (bytes32 root, uint64 nonce) = acct.state();
+        assertEq(root, r2);
+        assertEq(nonce, 2);
     }
 
     /// A hot key cannot recover and a recovery key cannot execute.
@@ -158,7 +160,7 @@ contract RollingAccountTest is SignerTest {
         acct.recover(r1, hot);
 
         bytes memory data = abi.encodeCall(Target.set, (1));
-        bytes memory cold = _signRecovery(0, acct.digest(address(target), 0, data, r1));
+        bytes memory cold = _signRecovery(acct.digest(address(target), 0, data, r1));
         vm.expectRevert(RollingAccount.BadSignature.selector);
         acct.execute(address(target), 0, data, r1, cold);
     }
@@ -180,7 +182,7 @@ contract RollingAccountTest is SignerTest {
         assertEq(target.last(), 5);
         assertEq(target.received(), 0.1 ether);
         assertEq(address(0xBEEF).balance, 0.2 ether);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, next);
         assertEq(nonce, 1);
     }
@@ -195,7 +197,7 @@ contract RollingAccountTest is SignerTest {
         assertEq(target.last(), 0);
         assertEq(target.received(), 0);
         assertEq(address(acct).balance, balance);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, next);
         assertEq(nonce, 1);
         assertTrue(_exec(1, 0, 9));
@@ -216,11 +218,11 @@ contract RollingAccountTest is SignerTest {
         acct.executeBatch(c, next, sig);
     }
 
-    /// The recovery keys come from a different secret. Someone who holds only the hot secret can derive
-    /// "recovery" keys at the right leaf indices, but they do not belong to the committed recovery root.
+    /// The recovery key comes from a different secret. A FORS signature made with the hot secret is a
+    /// signature under some other recovery key, not the one the account was created with.
     function test_hot_secret_cannot_recover() public {
         bytes32 r1 = _root(1);
-        bytes memory forged = _tsSignWith(SK, RH, RBASE, acct.recoverDigest(r1));
+        bytes memory forged = _forsSignWith(SK, acct.recoverDigest(r1));
         vm.expectRevert(RollingAccount.BadSignature.selector);
         acct.recover(r1, forged);
     }
@@ -239,7 +241,7 @@ contract RollingAccountTest is SignerTest {
         bytes memory sig = _sign(uint32(last << H), acct.digest(address(target), 0, data, next));
         (bool success,) = acct.execute(address(target), 0, data, next, sig);
         assertTrue(success);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, next);
         assertEq(nonce, treesPerEpoch);
 
@@ -254,16 +256,14 @@ contract RollingAccountTest is SignerTest {
         sig = _signerWith(sk1, "ts-sign", seed1, H, 0, d, true);
         (success,) = acct.execute(address(target), 0, data, next2, sig);
         assertTrue(success);
-        (root, nonce,) = acct.state();
+        (root, nonce) = acct.state();
         assertEq(root, next2);
         assertEq(nonce, treesPerEpoch + 1);
     }
 
     function test_constructor_rejects_bad_heights() public {
         vm.expectRevert(RollingAccount.InvalidHeight.selector);
-        new RollingAccount(PS, bytes32(0), 9, bytes32(0), RH);
-        vm.expectRevert(RollingAccount.InvalidHeight.selector);
-        new RollingAccount(PS, bytes32(0), H, bytes32(0), 17);
+        new RollingAccount(PS, bytes32(0), 9, bytes32(0));
     }
 
     /// A signature of the right length for the wrong tree height is simply invalid.
@@ -306,7 +306,7 @@ contract RollingAccountTest is SignerTest {
         emit log_named_uint("Rolling executeBatch, 2 calls: whole transaction gas", _lastTxGas());
 
         bytes32 r3 = _root(3);
-        acct.recover(r3, _signRecovery(0, acct.recoverDigest(r3)));
+        acct.recover(r3, _signRecovery(acct.recoverDigest(r3)));
         emit log_named_uint("Rolling recover: whole transaction gas", _lastTxGas());
     }
 }

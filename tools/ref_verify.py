@@ -120,19 +120,48 @@ def fuzz(count, seed):
     return bad
 
 
+FORS_K, FORS_A = const("FORS_K"), const("FORS_A")
+
+
+def fors_verify(seed, key, msg, sig):
+    """SPEC.md, section Recovery key."""
+    if len(sig) != RHO_LEN + FORS_K * (FORS_A + 1) * N:
+        return False
+    r = sig[:RHO_LEN]
+    d = int.from_bytes(keccak256(tweak(seed, 7, 0, 0, 0) + r + msg), "big")
+    roots = b""
+    for i in range(FORS_K):
+        idx = (d >> (256 - FORS_A * (i + 1))) & ((1 << FORS_A) - 1)
+        off = RHO_LEN + i * (FORS_A + 1) * N
+        node = hn(tweak(seed, 4, i, idx, 0) + sig[off:off + N])
+        for h in range(1, FORS_A + 1):
+            sib = sig[off + h * N:off + (h + 1) * N]
+            left, right = (node, sib) if idx & 1 == 0 else (sib, node)
+            idx >>= 1
+            node = hn(tweak(seed, 5, i, idx, h) + left + right)
+        roots += node
+    return hn(tweak(seed, 6, 0, 0, 0) + roots) == key
+
+
+def check_file(path, run):
+    unhex = lambda s: bytes.fromhex(s[2:])
+    vectors = json.load(open(path, encoding="utf-8"))
+    bad = 0
+    for v in vectors:
+        got = run(v, unhex)
+        bad += got != v["valid"]
+        print(f"{'ok ' if got == v['valid'] else 'MISMATCH'} {v['name']:24} expected {str(v['valid']):5} got {got}")
+    return len(vectors), bad
+
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "fuzz":
         sys.exit(1 if fuzz(int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 1) else 0)
-    vectors = json.load(open("test/vectors/ts.json", encoding="utf-8"))
-    unhex = lambda s: bytes.fromhex(s[2:])
-    bad = 0
-    for v in vectors:
-        got = verify(unhex(v["pubSeed"]), v["height"], unhex(v["root"]), unhex(v["msg"]), unhex(v["sigBytes"]))
-        mark = "ok " if got == v["valid"] else "MISMATCH"
-        bad += got != v["valid"]
-        print(f"{mark} {v['name']:24} expected {str(v['valid']):5} got {got}")
-    print(f"{len(vectors)} vectors, {bad} disagreements (N={N}, seed={SEED_LEN}, rho={RHO_LEN}, chains={CHAINS}, target={TARGET})")
-    sys.exit(1 if bad else 0)
+    n1, b1 = check_file("test/vectors/ts.json", lambda v, u: verify(u(v["pubSeed"]), v["height"], u(v["root"]), u(v["msg"]), u(v["sigBytes"])))
+    n2, b2 = check_file("test/vectors/fors.json", lambda v, u: fors_verify(u(v["pubSeed"]), u(v["pk"]), u(v["msg"]), u(v["sigBytes"])))
+    print(f"{n1} TS-XMSS and {n2} FORS vectors, {b1 + b2} disagreements "
+          f"(N={N}, seed={SEED_LEN}, rho={RHO_LEN}, chains={CHAINS}, target={TARGET}, FORS {FORS_K}x2^{FORS_A})")
+    sys.exit(1 if b1 + b2 else 0)
 
 
 if __name__ == "__main__":

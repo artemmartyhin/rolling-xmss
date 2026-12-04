@@ -20,8 +20,8 @@ interface IEntryPoint {
 ///
 ///      Environment:
 ///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2`
-///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery 3 <pubSeed>`
-///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 131-byte clone
+///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery <pubSeed>`
+///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 130-byte clone
 ///                         made by it instead of a full contract.
 ///        ACCOUNT          optional: an account deployed by an earlier run. Skips deployment and funding and
 ///                         only sends a user operation, signed for the account's current transaction number.
@@ -29,7 +29,6 @@ contract Demo4337 is Script {
     IEntryPoint internal constant EP = IEntryPoint(0x0000000071727De22E5E9d8BAf0edAc6f37da032);
     string internal constant SIGNER = "signer/target/release/signer";
     uint256 internal constant HEIGHT = 2;
-    uint256 internal constant RECOVERY_HEIGHT = 3;
     uint256 internal constant FUNDING = 0.02 ether;
 
     // Gas limits of the user operation. They are generous on purpose: on networks that price state
@@ -75,20 +74,18 @@ contract Demo4337 is Script {
 
         bytes32 pubSeed = bytes32(_signer2("wallet-seed", hot));
         bytes32 root0 = bytes32(_signer3("wallet-root", hot, "0"));
-        bytes32 recoveryRoot = bytes32(_signer2("wallet-root", cold));
+        bytes32 recoveryKey = bytes32(_signer2("wallet-root", cold));
 
         RollingAccount4337 acct = RollingAccount4337(payable(vm.envOr("ACCOUNT", address(0))));
         if (address(acct) == address(0)) {
             vm.startBroadcast();
             address factory = vm.envOr("FACTORY", address(0));
             if (factory == address(0)) {
-                acct = new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryRoot, RECOVERY_HEIGHT, address(EP));
+                acct = new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryKey, address(EP));
             } else {
                 acct = RollingAccount4337(
                     payable(RollingAccountFactory(factory)
-                            .createAccount(
-                                pubSeed, root0, uint8(HEIGHT), recoveryRoot, uint8(RECOVERY_HEIGHT), address(EP)
-                            ))
+                            .createAccount(pubSeed, root0, uint8(HEIGHT), recoveryKey, address(EP)))
                 );
             }
             (bool funded,) = address(acct).call{value: FUNDING}("");
@@ -98,7 +95,7 @@ contract Demo4337 is Script {
         console.log("account", address(acct));
 
         // One user operation: the account sends 1 wei to the broadcaster.
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         PackedUserOperation[] memory ops = new PackedUserOperation[](1);
         ops[0].sender = address(acct);
         ops[0].nonce = EP.getNonce(address(acct), 0);
@@ -116,7 +113,7 @@ contract Demo4337 is Script {
         EP.handleOps(ops, payable(msg.sender));
         vm.stopBroadcast();
 
-        (bytes32 root, uint64 nonceAfter,) = acct.state();
+        (bytes32 root, uint64 nonceAfter) = acct.state();
         require(nonceAfter == nonce + 1 && root == nextRoot, "key did not roll");
         console.log("transaction number after the operation", nonceAfter);
     }

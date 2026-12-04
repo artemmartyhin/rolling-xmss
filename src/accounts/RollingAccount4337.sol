@@ -49,17 +49,11 @@ contract RollingAccount4337 is RollingAccount, IAccount {
     /// @param pubSeed_ Public seed, left-aligned.
     /// @param root_ Root of hot tree 0, left-aligned.
     /// @param height_ Height of every hot tree, at most 8.
-    /// @param recoveryRoot_ Root of the recovery tree, left-aligned.
-    /// @param recoveryHeight_ Height of the recovery tree, at most 16.
+    /// @param recoveryKey_ FORS recovery key, left-aligned.
     /// @param entryPoint_ ERC-4337 EntryPoint (v0.7) allowed to validate and execute user operations.
-    constructor(
-        bytes32 pubSeed_,
-        bytes32 root_,
-        uint256 height_,
-        bytes32 recoveryRoot_,
-        uint256 recoveryHeight_,
-        address entryPoint_
-    ) RollingAccount(pubSeed_, root_, height_, recoveryRoot_, recoveryHeight_) {
+    constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryKey_, address entryPoint_)
+        RollingAccount(pubSeed_, root_, height_, recoveryKey_)
+    {
         if (entryPoint_ == address(0)) revert InvalidEntryPoint();
         _entryPoint = entryPoint_;
     }

@@ -7,8 +7,10 @@ stateful wallet of the Rust signer. The broadcaster acts as its own bundler and 
 ## Live on Sepolia
 
 Parameter set `l1` with a 24-byte randomizer, through the factory, 2026-12-03. These contracts are from
-commit `bb7121c`, before epochs were added; the signature format is the same, and they behave like the
-current code until an account's 262,144th transaction.
+commit `bb7121c`. Two things changed after it: epochs (no difference until an account's 262,144th
+transaction) and the recovery key, which was a second one-time tree with a counter then and is a stateless
+FORS key now. The current signer still signs everyday transactions for this account, but its recovery
+wallet is of the new kind and does not match the recovery root this account was created with.
 
 | | Address or transaction | Gas |
 |---|---|---|
@@ -46,12 +48,12 @@ produce signatures this account accepts, and it refuses the old wallet files by 
 ## If a wallet file is lost
 
     signer wallet-restore wallets/hot.json hot 2 <skSeed> <pubSeed> <account nonce on chain>
-    signer wallet-restore wallets/recovery.json recovery 3 <skSeed> <pubSeed> <recoveryNext on chain> [margin]
+    signer wallet-restore wallets/recovery.json recovery <skSeed> <pubSeed>
 
 The seeds say which keys exist, not which of them have signed. A restored hot wallet treats every key of
-the current tree as used and refuses to sign until the account's nonce moves, which normally takes one
-`recover` signed by the recovery wallet. A restored recovery wallet starts above the account's
-`recoveryNext` plus a margin (default 1) for signatures that were made but never landed.
+the current tree as used and refuses to sign until the account's nonce moves, which takes one `recover`
+signed by the recovery wallet. The recovery wallet has nothing to reconstruct: its key is FORS, which
+signs from the seed alone.
 
 After each operation the root stored in the account equalled the root the wallet computes for the next
 tree, and the account paid for its own gas from its balance.
@@ -76,7 +78,7 @@ Three things went wrong on the way and are worth knowing:
     cd signer && cargo build --release && cd ..
     mkdir -p wallets
     SEED=$(./signer/target/release/signer wallet-new wallets/hot.json hot 2)
-    ./signer/target/release/signer wallet-new wallets/recovery.json recovery 3 $SEED
+    ./signer/target/release/signer wallet-new wallets/recovery.json recovery $SEED
 
 `wallets/` is in `.gitignore`. The files hold secret seeds in the clear: this is a test tool. For anything
 you care about the recovery file belongs on a different machine from the hot one.

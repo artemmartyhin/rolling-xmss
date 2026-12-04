@@ -28,6 +28,10 @@ KC, KQ, LOGW = 128, 64, 4
 LOG_K = 12  # log2 of the signer's expected tries; set by --tries
 CAP_EXTRA = 6  # the signer gives up after 2^(LOG_K + CAP_EXTRA) tries; this cap is the K of the bounds
 DEFAULT_LIFETIME = 20  # log2 of the one-time keys allowed under one public seed
+# Recovery key: FORS with FORS_K trees of 2^FORS_A leaves, as inside SLH-DSA. After q signatures of
+# different messages a forgery needs all FORS_K indices of a new digest among the revealed leaves:
+# probability (1 - (1 - 2^-A)^q)^K per hash. With K = 16, A = 12 that is 2^-128 at q = 16.
+FORS_K, FORS_A, FORS_SIGS = 16, 12, 16
 L5, L3, L12 = math.log2(5), math.log2(3), math.log2(12)
 
 
@@ -135,6 +139,19 @@ uint256 constant TS_CHAINS_OFF = {4 + rho}; // leaf(4) | rho
 uint256 constant TS_SIG_FIXED = {4 + rho + chains * n}; // ... | chain values
 uint256 constant TS_LEAF_LEN = {32 + chains * n}; // tweak | chain ends
 uint256 constant TS_CHAINS_LEN = {chains * n}; // all chain values of a signature
+
+// Recovery key (TSFORS.sol): tweak types 4..7, c is the byte after b.
+uint256 constant TS_C_SHIFT = {256 - 8 * (seed + 10)};
+uint256 constant TS_TYPE_FORS_LEAF = {hex(4 << (256 - 8 * (seed + 1)))};
+uint256 constant TS_TYPE_FORS_NODE = {hex(5 << (256 - 8 * (seed + 1)))};
+uint256 constant TS_TYPE_FORS_ROOTS = {hex(6 << (256 - 8 * (seed + 1)))};
+uint256 constant TS_TYPE_FORS_MSG = {hex(7 << (256 - 8 * (seed + 1)))};
+uint256 constant TS_FORS_K = {FORS_K}; // trees
+uint256 constant TS_FORS_A = {FORS_A}; // height of each tree
+uint256 constant TS_FORS_IDX_SHIFT = {256 - FORS_A};
+uint256 constant TS_FORS_SIG = {rho + FORS_K * (FORS_A + 1) * n}; // rho | K x (secret leaf value | A siblings)
+uint256 constant TS_FORS_ROOTS_LEN = {32 + FORS_K * n}; // tweak | K roots
+uint256 constant TS_FORS_MSG_LEN = {64 + rho}; // tweak | rho | msgHash
 uint256 constant TS_MSG_OFF = {32 + rho}; // tweak | rho | msgHash
 uint256 constant TS_MSG_LEN = {64 + rho};
 uint256 constant TS_CHAIN_IN = {32 + n}; // tweak | x
@@ -153,6 +170,10 @@ pub const CHAINS: usize = {chains};
 pub const TARGET: u32 = {target};
 /// log2 of the one-time keys allowed under one public seed.
 pub const LOG_LIFETIME: u32 = {lifetime};
+/// Recovery key: FORS with FORS_K trees of 2^FORS_A leaves; full strength for FORS_SIGS different messages.
+pub const FORS_K: usize = {FORS_K};
+pub const FORS_A: usize = {FORS_A};
+pub const FORS_SIGS: usize = {FORS_SIGS};
 /// The signer gives up on a message after this many randomizers (64 times the expected number).
 pub const MAX_TRIES: u32 = {1 << (LOG_K + CAP_EXTRA)};
 """

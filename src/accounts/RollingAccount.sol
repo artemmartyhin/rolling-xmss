@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {TSFORS} from "../libraries/TSFORS.sol";
 import {TSXMSS} from "../libraries/TSXMSS.sol";
 import {TS_LOG_LIFETIME, TS_N_SHIFT, TS_SEED_LEN} from "../libraries/TSParams.sol";
 
@@ -22,11 +23,12 @@ import {TS_LOG_LIFETIME, TS_N_SHIFT, TS_SEED_LEN} from "../libraries/TSParams.so
 ///      is replaced and the whole tree is dead.
 ///
 ///      Recovery: if every leaf of the current tree was spent on messages that never landed, or the hot
-///      signer lost its state, the cold recovery tree (leaves from 2^31 up) installs a new root. It has
-///      2^recoveryHeight uses, tracked by a monotonic counter. It shares the PUBLIC seed with the hot
-///      trees, but its keys must come from a different SECRET seed kept elsewhere: recovery is only worth
-///      something if stealing the hot signer does not also yield the recovery keys. The contract cannot
-///      check that; it is a requirement on the signer.
+///      signer lost its state, the recovery key installs a new root. It is a FORS key (TSFORS), a few-time
+///      scheme that needs no signer state: what a signature reveals is decided by the message. So the one
+///      key that has to work when all state is gone works from its seed alone. It keeps full strength
+///      for 16 recoveries and weakens gradually after that. It shares the PUBLIC seed with the hot trees,
+///      but its secret must be a different one kept elsewhere: recovery is only worth something if
+///      stealing the hot signer does not also yield the recovery key. The contract cannot check that.
 ///
 ///      A failed inner call still rolls the key: the signature is public by then, so reverting would
 ///      leave it replayable.
@@ -51,10 +53,6 @@ contract RollingAccount {
                                CONSTANTS
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev First leaf index of the recovery tree. Hot trees live strictly below it, so the two key sets
-    ///      never share a hash tweak.
-    uint32 internal constant RECOVERY_BASE = 0x8000_0000;
-
     /// @dev The owner slot holds the root in its high N bytes and the nonce in the bits below.
     uint256 internal constant NONCE_MASK = (1 << TS_N_SHIFT) - 1;
 
@@ -70,16 +68,10 @@ contract RollingAccount {
     /// @dev Configuration of a directly deployed account. A clone reads its own instead, see `_config`.
     bytes32 private immutable _pubSeed;
     uint256 private immutable _height;
-    bytes32 private immutable _recoveryRoot;
-    uint256 private immutable _recoveryHeight;
+    bytes32 private immutable _recoveryKey;
 
     /// @dev Root of tree number `nonce` (high N bytes) and the nonce (low bits). One slot per transaction.
     uint256 internal _rootAndNonce;
-
-    /// @dev Number of recovery leaves burned so far: the next acceptable one is RECOVERY_BASE + this.
-    ///      Its own slot, so that `execute` never touches it, and zero until the first recovery, so that
-    ///      creating an account does not pay for it.
-    uint32 internal _recoveryUsed;
 
     /*//////////////////////////////////////////////////////////////
                                  EVENTS
@@ -100,11 +92,10 @@ contract RollingAccount {
     /// @param success Whether every call succeeded. If not, none of them took effect. The key rolls either way.
     event BatchExecuted(uint64 indexed nonce, uint32 leaf, uint256 calls, bool success);
 
-    /// @notice The recovery tree skipped the current hot tree and installed a new root.
+    /// @notice The recovery key skipped the current hot tree and installed a new root.
     /// @param nonce Number of the tree that was skipped.
-    /// @param recoveryLeaf Global index of the recovery key that signed.
     /// @param newRoot Root now in force (tree `nonce + 1`).
-    event Recovered(uint64 indexed nonce, uint32 recoveryLeaf, bytes32 newRoot);
+    event Recovered(uint64 indexed nonce, bytes32 newRoot);
 
     /*//////////////////////////////////////////////////////////////
                                  ERRORS
@@ -113,9 +104,6 @@ contract RollingAccount {
     /// @notice The signature does not verify against the key in force for the digest being authorised, or
     ///         its leaf does not belong to the tree of the current transaction number.
     error BadSignature();
-
-    /// @notice The recovery leaf was already used, or skipped by a later one.
-    error RecoveryLeafSpent(uint32 leaf, uint32 next);
 
     /// @notice `runBatch` is an internal step of `executeBatch` and only the account may call it.
     error OnlySelf();
@@ -137,15 +125,13 @@ contract RollingAccount {
     /// @param pubSeed_ Public seed, left-aligned (TSXMSS.SEED_LEN bytes are used).
     /// @param root_ Root of hot tree 0, left-aligned.
     /// @param height_ Height of every hot tree, at most 8.
-    /// @param recoveryRoot_ Root of the recovery tree (leaves from 2^31), left-aligned.
-    /// @param recoveryHeight_ Height of the recovery tree, at most 16.
-    constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryRoot_, uint256 recoveryHeight_) {
-        if (height_ > 8 || recoveryHeight_ > 16) revert InvalidHeight();
+    /// @param recoveryKey_ FORS recovery key, left-aligned.
+    constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryKey_) {
+        if (height_ > 8) revert InvalidHeight();
         if (TS_N_SHIFT < 48) revert UnsupportedHashLength();
         _pubSeed = pubSeed_;
         _height = height_;
-        _recoveryRoot = recoveryRoot_;
-        _recoveryHeight = recoveryHeight_;
+        _recoveryKey = recoveryKey_;
         _rootAndNonce = uint256(root_) & ~NONCE_MASK;
     }
 
@@ -228,66 +214,48 @@ contract RollingAccount {
         }
     }
 
-    /// @notice Skip the current hot tree and install a new root, authorised by the cold recovery tree.
-    /// @dev Burns the recovery leaf used and every lower one.
+    /// @notice Skip the current hot tree and install a new root, authorised by the recovery key.
+    /// @dev The digest contains the nonce, so a recovery signature works once. Nothing else is tracked:
+    ///      the recovery key has no counter to lose.
     /// @param newRoot Root of tree `nonce + 1`, left-aligned.
-    /// @param sig TS-XMSS signature of `recoverDigest(newRoot)` by an unspent recovery leaf.
+    /// @param sig FORS signature of `recoverDigest(newRoot)`.
     function recover(bytes32 newRoot, bytes calldata sig) external {
-        uint32 leaf;
-        {
-            (bytes32 seed,, bytes32 recRoot, uint256 recHeight) = _config();
-            bool ok;
-            (ok, leaf) = TSXMSS.verify(seed, recHeight, recRoot, recoverDigest(newRoot), sig);
-            if (!ok) revert BadSignature();
-        }
-        uint32 next = recoveryNext();
-        if (leaf < next) revert RecoveryLeafSpent(leaf, next);
+        (bytes32 seed,, bytes32 recKey) = _config();
+        if (!TSFORS.verify(seed, recKey, recoverDigest(newRoot), sig)) revert BadSignature();
 
-        // The nonce never exceeds 2^32 (a 32-bit leaf index must cover it), so the cast is lossless.
+        // The nonce never exceeds 2^64 in any lifetime; the slot gives it at least 48 bits.
         // forge-lint: disable-next-line(unsafe-typecast)
         uint64 nonce = uint64(_rootAndNonce & NONCE_MASK);
         _rootAndNonce = (uint256(newRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
-        _recoveryUsed = leaf + 1 - RECOVERY_BASE;
-        emit Recovered(nonce, leaf, newRoot);
+        emit Recovered(nonce, newRoot);
     }
 
     /*//////////////////////////////////////////////////////////////
                                  VIEWS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice The key in force and the recovery counter.
+    /// @notice The key in force.
     /// @return root Root of hot tree number `nonce`, left-aligned.
     /// @return nonce Transactions accepted so far.
-    /// @return recNext Smallest recovery leaf index still acceptable.
-    function state() external view returns (bytes32 root, uint64 nonce, uint32 recNext) {
+    function state() external view returns (bytes32 root, uint64 nonce) {
         uint256 s = _rootAndNonce;
         // forge-lint: disable-next-line(unsafe-typecast)
-        return (bytes32(s & ~NONCE_MASK), uint64(s & NONCE_MASK), recoveryNext());
+        return (bytes32(s & ~NONCE_MASK), uint64(s & NONCE_MASK));
     }
 
     /// @notice Public seed of the key, left-aligned. Part of every hash tweak.
     function pubSeed() external view returns (bytes32 seed) {
-        (seed,,,) = _config();
+        (seed,,) = _config();
     }
 
     /// @notice Height of each hot tree: a transaction has 2^height one-time keys to choose from.
     function height() external view returns (uint256 h) {
-        (, h,,) = _config();
+        (, h,) = _config();
     }
 
-    /// @notice Root of the cold recovery tree, left-aligned.
-    function recoveryRoot() external view returns (bytes32 root) {
-        (,, root,) = _config();
-    }
-
-    /// @notice Height of the recovery tree: the account can be recovered 2^recoveryHeight times.
-    function recoveryHeight() external view returns (uint256 h) {
-        (,,, h) = _config();
-    }
-
-    /// @notice Smallest recovery leaf index still acceptable.
-    function recoveryNext() public view returns (uint32) {
-        return RECOVERY_BASE + _recoveryUsed;
+    /// @notice The FORS recovery key, left-aligned.
+    function recoveryKey() external view returns (bytes32 key) {
+        (,, key) = _config();
     }
 
     /// @notice Digest the hot signer signs for `execute`.
@@ -323,7 +291,7 @@ contract RollingAccount {
         );
     }
 
-    /// @notice Digest the recovery signer signs for `recover`.
+    /// @notice Digest the recovery key signs for `recover`.
     /// @param newRoot Root of tree `nonce + 1`.
     /// @return The 32-byte message to sign.
     function recoverDigest(bytes32 newRoot) public view returns (bytes32) {
@@ -338,15 +306,9 @@ contract RollingAccount {
     ///      overrides this to read them from its own code.
     /// @return seed Public seed, left-aligned.
     /// @return hotHeight Height of each hot tree.
-    /// @return recRoot Root of the recovery tree, left-aligned.
-    /// @return recHeight Height of the recovery tree.
-    function _config()
-        internal
-        view
-        virtual
-        returns (bytes32 seed, uint256 hotHeight, bytes32 recRoot, uint256 recHeight)
-    {
-        return (_pubSeed, _height, _recoveryRoot, _recoveryHeight);
+    /// @return recKey FORS recovery key, left-aligned.
+    function _config() internal view virtual returns (bytes32 seed, uint256 hotHeight, bytes32 recKey) {
+        return (_pubSeed, _height, _recoveryKey);
     }
 
     /// @dev Check `sig` over `d` against the current tree and, if it is valid, hand ownership to `nextRoot`.
@@ -361,7 +323,7 @@ contract RollingAccount {
         uint256 s = _rootAndNonce;
         // forge-lint: disable-next-line(unsafe-typecast)
         nonce = uint64(s & NONCE_MASK);
-        (bytes32 seed, uint256 hotHeight,,) = _config();
+        (bytes32 seed, uint256 hotHeight,) = _config();
         // A public seed is sized for 2^TS_LOG_LIFETIME one-time keys. Transactions are grouped into epochs
         // of that many leaves; each epoch has its own seed and counts its trees from zero.
         uint256 treesPerEpochLog = TS_LOG_LIFETIME - hotHeight;
@@ -370,7 +332,7 @@ contract RollingAccount {
         // The root already binds the tree index (it is hashed into every node), so the second condition
         // cannot fail for a root that was built for this tree. It is kept as an explicit invariant: the
         // leaf must be one of the 2^height leaves of the tree this transaction number maps to, which also
-        // keeps every hot leaf below 2^TS_LOG_LIFETIME and far from RECOVERY_BASE.
+        // keeps every hot leaf below 2^TS_LOG_LIFETIME.
         ok = ok && leaf >> hotHeight == tree;
         if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }

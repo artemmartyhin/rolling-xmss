@@ -18,8 +18,6 @@ contract EntryPointStandIn {
 /// RollingAccount4337 against a stand-in EntryPoint.
 contract RollingAccount4337Test is SignerTest {
     uint32 constant H = 2;
-    uint32 constant RH = 3;
-    uint32 constant RBASE = 0x80000000;
     address EP;
 
     RollingAccount4337 acct;
@@ -27,7 +25,7 @@ contract RollingAccount4337Test is SignerTest {
 
     function setUp() public {
         EP = address(new EntryPointStandIn());
-        acct = new RollingAccount4337(PS, _tsRoot(H, 0), H, _tsRootWith(SK_COLD, RH, RBASE >> RH), RH, EP);
+        acct = new RollingAccount4337(PS, _tsRoot(H, 0), H, _forsKey(), EP);
         target = new Target();
         vm.deal(address(acct), 1 ether);
     }
@@ -63,7 +61,7 @@ contract RollingAccount4337Test is SignerTest {
         uint256 v = acct.validateUserOp(op, h, 0.01 ether);
         assertEq(v, 0);
         assertEq(EP.balance, 0.01 ether);
-        (bytes32 root, uint64 nonce,) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.state();
         assertEq(root, _tsRoot(H, 1));
         assertEq(nonce, 1);
 
@@ -79,7 +77,7 @@ contract RollingAccount4337Test is SignerTest {
         _signOp(op, 0, 0);
         vm.prank(EP);
         assertEq(acct.validateUserOp(op, keccak256("another hash"), 0.01 ether), 1);
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 0);
         assertEq(EP.balance, 0);
 
@@ -116,7 +114,7 @@ contract RollingAccount4337Test is SignerTest {
 
     function test_constructor_rejects_zero_entry_point() public {
         vm.expectRevert(RollingAccount4337.InvalidEntryPoint.selector);
-        new RollingAccount4337(PS, bytes32(0), H, bytes32(0), RH, address(0));
+        new RollingAccount4337(PS, bytes32(0), H, bytes32(0), address(0));
     }
 
     function test_only_entry_point() public {
@@ -141,7 +139,7 @@ contract RollingAccount4337Test is SignerTest {
         vm.prank(EP);
         (bool ok,) = address(acct).call(op.callData);
         assertFalse(ok);
-        (, uint64 nonce,) = acct.state();
+        (, uint64 nonce) = acct.state();
         assertEq(nonce, 1);
     }
 

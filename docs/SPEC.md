@@ -99,7 +99,36 @@ signs one tree of `2^h` leaves per transaction therefore groups its transactions
 
 Everything above is then computed with the seeds of the epoch. The secret seed changes too: leaf indices
 start again from zero in every epoch, and two epochs must not share the secret start of a chain. The
-recovery tree belongs to epoch 0.
+recovery key below is independent of epochs and uses the account's first public seed.
+
+## Recovery key
+
+Reference implementation: `signer/src/fors.rs`. On-chain verifier: `src/libraries/TSFORS.sol`.
+
+FORS, as inside SLH-DSA, with `K = 16` trees of `2^A = 4096` leaves, on the same tweakable hash with
+types 4 to 7:
+
+| Use | type | a | b | c | Hash |
+|---|---|---|---|---|---|
+| leaf | 4 | tree | leaf index | 0 | `H_N(tweak | secret value)` |
+| node | 5 | tree | node index | height, 1..A | `H_N(tweak | left | right)` |
+| key | 6 | 0 | 0 | 0 | `PK = H_N(tweak | root_0 | ... | root_{K-1})` |
+| message | 7 | 0 | 0 | 0 | `D = keccak256(tweak | R | msg)` |
+
+The leaf index of tree `i` is bits `[i·A, (i+1)·A)` of `D`, counted from the most significant bit.
+
+    secret value of (tree, leaf) = H_N(skSeed | "fors-sk" | be32(tree) | be32(leaf))
+    R = keccak256(skSeed | "fors-r" | msg)[0..RHO_LEN]
+    signature = R | for each tree: secret value of the selected leaf | auth_1 .. auth_A
+
+Length: `RHO_LEN + K·(A + 1)·N`, 3,352 bytes for `l1`. Verification hashes each revealed value into its
+leaf, climbs `A` levels in each tree (the current node is the left input if the low bit of the index is
+0), hashes the `K` roots and compares with the key.
+
+Nothing in signing depends on what was signed before. The same message always gives the same signature.
+Each new message reveals one more leaf per tree, and a forger needs a message whose `K` indices all fall
+on revealed leaves: after `q` different messages that has probability `(1 - (1 - 2^-A)^q)^K` per try,
+`2^-128` at `q = 16`.
 
 ## What the scheme does not do
 

@@ -8,20 +8,19 @@ import {RollingAccount4337} from "./RollingAccount4337.sol";
 /// @dev Deploying a full account costs millions of gas on networks that price code storage high. A clone
 ///      is an ERC-1167 minimal proxy with the account's fixed parameters appended to its code:
 ///
-///        runtime code of a clone = ERC-1167 proxy (45 bytes) | pubSeed (32) | recoveryRoot (32)
-///                                  | height (1) | recoveryHeight (1) | entryPoint (20)
+///        runtime code of a clone = ERC-1167 proxy (45 bytes) | pubSeed (32) | recoveryKey (32)
+///                                  | height (1) | entryPoint (20)
 ///
 ///      Every call is delegated here, and this contract reads the parameters back from the code of the
 ///      account it runs as. They are part of the code, so they can never change and cost no storage.
-///      The only storage a clone has is what RollingAccount keeps: the current root with the nonce, and
-///      the recovery counter.
+///      The only storage a clone has is the one slot RollingAccount keeps: the current root with the nonce.
 ///
 ///      This contract itself is only a code holder: `initialize` refuses to run on it.
 contract RollingAccountClone is RollingAccount4337 {
     /// @dev Where the appended parameters start in a clone's code: right after the ERC-1167 proxy.
     uint256 private constant ARGS_OFFSET = 45;
-    /// @dev pubSeed (32) | recoveryRoot (32) | height (1) | recoveryHeight (1) | entryPoint (20)
-    uint256 private constant ARGS_LENGTH = 86;
+    /// @dev pubSeed (32) | recoveryKey (32) | height (1) | entryPoint (20)
+    uint256 private constant ARGS_LENGTH = 85;
 
     /// @dev Address of the implementation, to tell a delegated call from a direct one.
     address private immutable _self;
@@ -36,7 +35,7 @@ contract RollingAccountClone is RollingAccount4337 {
     error ZeroRoot();
 
     /// @dev The parent's parameters are unused: a clone answers `_config` and `entryPoint` from its code.
-    constructor() RollingAccount4337(bytes32(0), bytes32(0), 0, bytes32(0), 0, address(1)) {
+    constructor() RollingAccount4337(bytes32(0), bytes32(0), 0, bytes32(0), address(1)) {
         _self = address(this);
     }
 
@@ -46,7 +45,7 @@ contract RollingAccountClone is RollingAccount4337 {
     /// @param root Root of hot tree 0, left-aligned.
     function initialize(bytes32 root) external {
         if (address(this) == _self) revert NotAClone();
-        if (_rootAndNonce != 0 || _recoveryUsed != 0) revert AlreadyInitialized();
+        if (_rootAndNonce != 0) revert AlreadyInitialized();
         uint256 r = uint256(root) & ~NONCE_MASK;
         if (r == 0) revert ZeroRoot();
         _rootAndNonce = r;
@@ -55,25 +54,19 @@ contract RollingAccountClone is RollingAccount4337 {
     /// @inheritdoc RollingAccount4337
     function entryPoint() public view override returns (address ep) {
         assembly ("memory-safe") {
-            extcodecopy(address(), 0x00, add(ARGS_OFFSET, 66), 20)
+            extcodecopy(address(), 0x00, add(ARGS_OFFSET, 65), 20)
             ep := shr(96, mload(0x00))
         }
     }
 
     /// @dev Read the fixed parameters from the code of the account this call runs as.
-    function _config()
-        internal
-        view
-        override
-        returns (bytes32 seed, uint256 hotHeight, bytes32 recRoot, uint256 recHeight)
-    {
+    function _config() internal view override returns (bytes32 seed, uint256 hotHeight, bytes32 recKey) {
         assembly ("memory-safe") {
             let m := mload(0x40)
             extcodecopy(address(), m, ARGS_OFFSET, ARGS_LENGTH)
             seed := mload(m)
-            recRoot := mload(add(m, 32))
+            recKey := mload(add(m, 32))
             hotHeight := byte(0, mload(add(m, 64)))
-            recHeight := byte(1, mload(add(m, 64)))
         }
     }
 }

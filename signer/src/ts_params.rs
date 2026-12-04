@@ -10,5 +10,9 @@ pub const CHAINS: usize = 32;
 pub const TARGET: u32 = 314;
 /// log2 of the one-time keys allowed under one public seed.
 pub const LOG_LIFETIME: u32 = 20;
+/// Recovery key: FORS with FORS_K trees of 2^FORS_A leaves; full strength for FORS_SIGS different messages.
+pub const FORS_K: usize = 16;
+pub const FORS_A: usize = 12;
+pub const FORS_SIGS: usize = 16;
 /// The signer gives up on a message after this many randomizers (64 times the expected number).
 pub const MAX_TRIES: u32 = 262144;

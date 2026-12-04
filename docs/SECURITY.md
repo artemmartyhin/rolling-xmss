@@ -124,9 +124,9 @@ These are the points where the claims above are an argument of mine rather than 
    the keys), but consecutive candidates are not independent samples, which the SM-rTCR game assumes.
    The verifier does not care how the randomizer was found, so a signer that wants to stay inside the
    model can spend a second hash per try on an independent candidate.
-3. **A recovery tree under the same public seed.** Its leaves start at `2^31`, disjoint from the hot
-   leaves, so its tweaks are disjoint too. Its secret seed must be a different one; the contract cannot
-   check that.
+3. **A FORS recovery key under the same public seed.** It uses tweak types 4 to 7, disjoint from the
+   types of the one-time scheme. Its secret seed must be a different one; the contract cannot check that.
+   See section 4.
 4. **keccak256 instead of SHA-3-256**, and a different order of the hash inputs. The paper's statements
    are about the abstract tweakable hash.
 5. **The signed message is a keccak256 digest of the call.** Remark 1 of [DKKW25] allows compressing
@@ -142,7 +142,31 @@ These are the points where the claims above are an argument of mine rather than 
    to precompute against, but this is an argument, not a citation. The secret seed is re-derived per
    epoch as well, because leaf indices repeat across epochs.
 
-## 4. What reuse of a leaf costs
+## 4. The recovery key
+
+The one-time scheme needs the signer to know which keys it has used. The recovery key exists for the
+moment that knowledge is gone, so it is a different scheme: FORS as specified for SLH-DSA (FIPS 205),
+with `K = 16` trees of `2^12` leaves and the same tweakable hash. It is analysed in [HK22] together with
+the rest of SPHINCS+, under the same multi-target assumptions the `l1` profile relies on; [DKKW25] does
+not cover it, so there is no single-target bound to put next to it and the `ef` profiles only make its
+hash values longer.
+
+A forgery needs a message whose `K` indices all fall on leaves revealed by earlier signatures. After `q`
+different messages, with every hash modelled as random:
+
+    (1 - (1 - 2^-12)^q)^16 per try:   2^-128 at q = 16,   2^-112 at q = 32,   2^-96 at q = 64
+
+and half of that exponent against Grover. So it is a few-time key with a known budget, not a stateless
+key in the sense of SLH-DSA with its hypertree. It differs from the standard in three ways: it stands
+alone instead of being signed by a hypertree, the message digest is the keccak256 call of `SPEC.md`
+rather than `H_msg` with its tree and leaf indices, and the randomizer is a deterministic PRF of the
+secret seed and the message with no optional randomness. Every recovery message contains the account's
+nonce, so the number of different messages equals the number of recoveries plus the abandoned attempts.
+
+`few_signatures_do_not_cover_a_new_message` in `signer/src/fors.rs` checks the mechanism at the budget:
+after 16 signatures, the best of 200,000 forger tries covers fewer than a quarter of the trees.
+
+## 5. What reuse of a leaf costs
 
 A leaf that signs two different messages is outside every security statement above. How fast it fails
 was measured rather than assumed (`cargo test --release -- --nocapture reuse_erosion`, profile `l1`): of
@@ -152,12 +176,14 @@ of a chosen message from 16 signatures in about 64,000 hashes. So reuse does not
 once, the way a missing checksum would, but each extra signature moves it there; an attacker willing
 to grind can already exploit fractions far below one in a thousand. The rule stays: never twice.
 
-## 5. What was checked mechanically
+## 6. What was checked mechanically
 
 * `tools/ref_verify.py`: a second verifier written from `SPEC.md` alone, with its own Keccak-256, agrees
   with the Rust reference on every vector, valid and invalid, and on 2,000 random signatures of which
   two thirds were damaged in one of seven ways (`ref_verify.py fuzz`), under every profile.
 * The Solidity verifier agrees with the Rust reference on 150 cases of the same generator.
+* The FORS verifiers in Solidity and Python agree with the Rust reference on its vectors; the Solidity one
+  rejects every single-bit flip of a valid 3,352-byte signature.
 * The Solidity verifier agrees with the Rust reference on the same vectors, rejects every single-bit
   flip of a valid signature, and rejects random input under fuzzing.
 * The straight-line Yul verifier is exercised under all three parameter sets.
@@ -165,7 +191,7 @@ to grind can already exploit fractions far below one in a thousand. The rule sta
   randomizer on re-sign) have unit tests.
 * Static analysis of the contracts: `audits/`.
 
-## 6. What was not checked
+## 7. What was not checked
 
 * The composition argument of deviation 1 and the effect of deviation 2 on the SM-rTCR bound.
 * Side channels and fault attacks on the signer. The wallet keeps its secret seed in a plain file.
