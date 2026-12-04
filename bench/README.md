@@ -31,5 +31,9 @@ Results on 2026-12-03, profile `l1` (ours re-measured after the loop was unrolle
 | leanSphincs (SPHINCS-) | stateless | 5,684 B | 54,434 | 145,378 |
 | Quanta | stateful | 2,656 B | 122,440 | 164,936 |
 
+![Gas to verify one hash-based signature on the EVM](../docs/img/bench.png)
+
+The chart is drawn by `tools/bench_chart.py` from the table above.
+
 These schemes do different jobs: stateless signatures solve a harder problem than stateful ones.
 With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this repository in 23,977.

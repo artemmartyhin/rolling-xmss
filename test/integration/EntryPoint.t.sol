@@ -6,6 +6,7 @@ import {RollingAccountFactory} from "src/factory/RollingAccountFactory.sol";
 import {PackedUserOperation} from "src/interfaces/IAccount.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
+import {EcdsaAccount} from "test/utils/EcdsaAccount.sol";
 
 /// The part of the ERC-4337 EntryPoint v0.7 these tests use.
 interface IEntryPoint {
@@ -116,6 +117,29 @@ contract EntryPointIntegrationTest is SignerTest {
         assertEq(nonce, 2);
         emit log_named_uint(
             "handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed
+        );
+    }
+
+    /// Baseline: the same two operations from the smallest possible ECDSA account, through the same
+    /// EntryPoint, to see what the post-quantum signature adds.
+    function test_gas_ecdsa_baseline() public {
+        (address owner, uint256 key) = makeAddrAndKey("ecdsa owner");
+        EcdsaAccount e = new EcdsaAccount(owner, address(EP));
+        vm.deal(address(e), 1 ether);
+        uint256 gasUsed;
+        for (uint256 i = 0; i < 2; i++) {
+            PackedUserOperation memory op =
+                _op(abi.encodeCall(EcdsaAccount.executeFromEntryPoint, (address(0xBEEF), 0, "")), 2);
+            op.sender = address(e);
+            op.nonce = EP.getNonce(address(e), 0);
+            (uint8 v, bytes32 r, bytes32 ss) = vm.sign(key, EP.getUserOpHash(op));
+            op.signature = abi.encodePacked(r, ss, v);
+            _handle(op);
+            gasUsed = _lastTxGas();
+        }
+        assertEq(EP.getNonce(address(e), 0), 2);
+        emit log_named_uint(
+            "ECDSA baseline, handleOps, later operation, empty inner call: whole transaction gas", gasUsed
         );
     }
 

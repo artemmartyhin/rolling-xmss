@@ -50,7 +50,12 @@ Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `
 |---|---|
 | `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,422 |
 | `handleOps` with one user operation, empty inner call, steady state | 112,847 |
-| `handleOps`, first operation of an account, inner call writing storage | 192,162 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,172 |
+| for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 |
+
+The post-quantum signature adds about 34,000 gas to a user operation, 43% over the leanest ECDSA account
+that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). Under Amsterdam
+rules the two cost 135,447 and 93,357.
 
 On the live Sepolia network (2026-12-03, account `0x4381aa64C33df62B11ADAc71367a945B698b7F47`) a
 steady-state user operation cost 143,560 gas and the account's first one 339,410; Sepolia now prices
@@ -81,7 +86,9 @@ project reports for a Ledger Nano S+, that is about 1.4 seconds per transaction 
 key generation. This is an estimate from hash counts, not a measurement on a device.
 
 Verification alone is 25k gas (27.5k with the conservative profiles). A comparison with other hash-based
-verifiers, all measured in one stand, is in [bench/](bench/README.md).
+verifiers, all measured in one stand, is in [bench/](bench/README.md):
+
+![Gas to verify one hash-based signature on the EVM](docs/img/bench.png)
 
 The two conventions disagree on how much to subtract for reduction loss. The `ef` profiles take the
 formulas from the scripts that accompany ePrint 2025/055 (`b-wagn/hashsig-parameters`). On the EVM the
