@@ -7,13 +7,13 @@ signature (16 gas per byte), sorted by the total. Colours: slots 1 and 2 of a pa
 colour-blind separation; names and numbers are in text ink, never in the series colour.
 """
 ROWS = [  # name, kind, signature bytes, verification gas
-    ("rolling-xmss", "stateful, tree of 1,024", 692, 23980),
-    ("QVault", "stateful", 916, 46759),
+    ("rolling-xmss", "stateful (1,024 keys)", 692, 23980),
+    ("QVault", "stateful (1,024 keys)", 916, 46759),
     ("RivaLabs FORS+C", "one key per transaction", 2448, 33124),
     ("leanSphincs-s (SPHINCS-)", "stateless", 4164, 40216),
     ("leanSphincs-f (SPHINCS-)", "stateless", 4660, 45352),
     ("leanSphincs (SPHINCS-)", "stateless", 5684, 54434),
-    ("Quanta", "stateful", 2656, 122440),
+    ("Quanta", "stateful (1,024 keys)", 2656, 122440),
 ]
 BLUE, ORANGE, INK, INK2, GRID, SURFACE = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6", "#ffffff"
 W, LEFT, RIGHT, TOP, ROW, BAR = 1100, 330, 110, 118, 46, 20
@@ -43,7 +43,7 @@ for i, (name, kind, nbytes, ver, total) in enumerate(rows):
     w1, w2 = x(ver) - LEFT, x(total) - x(ver)
     weight = "600" if i == 0 else "400"
     o.append(f'<text x="{LEFT - 12}" y="{y + 9}" font-size="14" font-weight="{weight}" fill="{INK}" text-anchor="end">{name}</text>')
-    o.append(f'<text x="{LEFT - 12}" y="{y + 25}" font-size="12" fill="{INK2}" text-anchor="end">{kind}, {fmt(nbytes)} bytes</text>')
+    o.append(f'<text x="{LEFT - 12}" y="{y + 25}" font-size="12" fill="{INK2}" text-anchor="end">{kind} · {fmt(nbytes)}-byte signature</text>')
     o.append(f'<rect x="{LEFT}" y="{y}" width="{w1 - 1:.1f}" height="{BAR}" fill="{BLUE}"><title>{name}: verification {fmt(ver)} gas</title></rect>')
     # second segment: 2px surface gap, rounded outer end
     sx, r = LEFT + w1 + 1, 4
