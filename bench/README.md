@@ -23,7 +23,7 @@ Results on 2026-12-03, profile `l1` (ours re-measured after the loop was unrolle
 
 | Verifier | Kind | Signature | Verify | Verify + 16 gas per signature byte |
 |---|---|---|---|---|
-| rolling-xmss, tree of 1,024 | stateful | 692 B | 23,980 | 35,052 |
+| rolling-xmss, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 |
 | QVault | stateful | 916 B | 46,759 | 61,415 |
 | leanSphincs-s (SPHINCS-) | stateless | 4,164 B | 40,216 | 106,840 |
@@ -36,4 +36,4 @@ Results on 2026-12-03, profile `l1` (ours re-measured after the loop was unrolle
 The chart is drawn by `tools/bench_chart.py` from the table above.
 
 These schemes do different jobs: stateless signatures solve a harder problem than stateful ones.
-With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this repository in 23,977.
+With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this repository in 23,984.

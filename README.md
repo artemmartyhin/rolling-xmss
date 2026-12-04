@@ -26,11 +26,15 @@ Whole transaction (21,000 base and calldata included, empty inner call), `Rollin
 
 | Profile | Hash bytes | Signature | Gas |
 |---|---|---|---|
-| `l1`: NIST level 1 convention, as SLH-DSA-128 | 16 | 564 B | 66,945 |
-| `ef 12`: bounds of ePrint 2025/055, 2^12 one-time keys per seed | 24 | 914 B | 75,100 |
-| `ef 20`: same, 2^20 one-time keys per seed | 26 | 989 B | 76,347 |
+| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,077 |
+| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,309 |
+| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,110 |
 
-Several calls can share one signature: `executeBatch` with two calls costs 75,041 gas, against 133,890
+The two profiles rest on different assumptions about the hash, not on different known attacks. What each
+one gives, term by term, is in [docs/SECURITY.md](docs/SECURITY.md); `python tools/security_bounds.py l1`
+prints it.
+
+Several calls can share one signature: `executeBatch` with two calls costs 75,161 gas, against 134,154
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
@@ -38,24 +42,25 @@ number of expected tries; a higher target means fewer chain steps on chain:
 
 | Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
 |---|---|---|
-| 2^12 (default) | 166 | 66,945 |
-| 2^16 | 145 | 65,183 |
-| 2^20 (about one second per signature on a laptop) | 128 | 63,767 |
+| 2^12 (default) | 166 | 67,077 |
+| 2^16 | 145 | 65,349 |
+| 2^20 (about one second per signature on a laptop) | 128 | 63,909 |
 
-The default stays at 2^12 until the question below about the target sum is answered.
+ePrint 2025/1332 chooses its target sums the same way. More tries need a slightly longer randomizer, which
+the generator accounts for.
 
 Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `l1`):
 
 | What | Gas |
 |---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,422 |
-| `handleOps` with one user operation, empty inner call, steady state | 112,847 |
-| `handleOps`, first operation of an account, inner call writing storage | 192,172 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,518 |
+| `handleOps` with one user operation, empty inner call, steady state | 112,991 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,244 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 |
 
 The post-quantum signature adds about 34,000 gas to a user operation, 43% over the leanest ECDSA account
 that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). Under Amsterdam
-rules the two cost 135,447 and 93,357.
+rules the two cost 135,591 and 93,357.
 
 On the live Sepolia network (2026-12-03, account `0x4381aa64C33df62B11ADAc71367a945B698b7F47`) a
 steady-state user operation cost 143,560 gas and the account's first one 339,410; Sepolia now prices
@@ -69,18 +74,18 @@ parameters from their own code:
 | | Old rules | Amsterdam rules |
 |---|---|---|
 | Create an account through the factory | 114,527 | 536,207 |
-| `execute` through a clone (direct account: 66,945 / 69,445) | 70,080 | 73,080 |
-| `handleOps` through a clone, steady state | 116,576 | 139,876 |
+| `execute` through a clone (direct account: 67,077 / 69,577) | 70,188 | 73,188 |
+| `handleOps` through a clone, steady state | 116,636 | 139,936 |
 
 A clone pays about 3,100 gas per transaction for the delegate call. Its address is known before it exists.
 
 Under the gas rules of the Amsterdam upgrade (`FOUNDRY_PROFILE=amsterdam forge test`, the rules the live
-Sepolia network applies) a direct `execute` costs 69,445 and a steady-state `handleOps` 135,447. The
+Sepolia network applies) a direct `execute` costs 69,577 and a steady-state `handleOps` 135,591. The
 account writes one existing storage slot per transaction and creates no state, so the upgrade's higher
 price for state creation barely touches it.
 
-The signer needs about 8,100 hashes per transaction with 4-leaf trees (`signer cost 2`): 2,055 to derive
-the next tree, 3,700 to find the randomizer, 2,400 to sign. A design with one tree of 1,024 leaves needs
+The signer needs about 8,000 hashes per transaction with 4-leaf trees (`signer cost 2`): 2,055 to derive
+the next tree, 3,500 to find the randomizer, 2,400 to sign. A design with one tree of 1,024 leaves needs
 526,000 hashes before its first signature. At the roughly 5,800 hashes per second that the SPHINCS-
 project reports for a Ledger Nano S+, that is about 1.4 seconds per transaction against 90 seconds of
 key generation. This is an estimate from hash counts, not a measurement on a device.
@@ -109,6 +114,8 @@ values only add calldata.
 | `signer/` | Rust signer, reference verifier and a stateful wallet (`wallet-*` commands) |
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |
+| `docs/SECURITY.md`, `tools/security_bounds.py` | the scheme against the papers it comes from, and the bound of ePrint 2025/055 evaluated for each profile |
+| `tools/ref_verify.py` | a second verifier written from the specification alone, with its own Keccak-256, run against the signer's vectors |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one stand for comparing verifiers |
@@ -134,6 +141,8 @@ Switching the parameter set:
 
     forge fmt --check src/libraries src/accounts src/factory src/interfaces test/unit test/integration test/utils bench/test script
     forge lint src/accounts src/libraries src/interfaces src/factory
+    python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
+    python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
 
 Static analysis reports and the reasoning for every accepted finding are in [audits/](audits/README.md).
 
@@ -149,9 +158,11 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. No EIP-8141 integration, no hardware signer.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.
-* Open question about the parameters: whether a 128-bit message digest is enough when the randomizer is
-  a PRF of the secret seed, or the 138-bit bound of ePrint 2025/055 applies.
-* The target sum: in the formulas of `b-wagn/hashsig-parameters` the number of signer tries enters only
-  the required length of the randomizer (`lower_bound_rand_len_target_sum`), not the message hash length.
-  The `ef` profiles lengthen the randomizer with `--tries` accordingly; `l1` keeps 16 bytes. Whether a
-  target sum far from the mean matters in any other way has not been checked against the paper itself.
+* The security analysis in [docs/SECURITY.md](docs/SECURITY.md) is the author's reading of the papers.
+  Two steps in it are arguments rather than citations: that chaining many small trees under one seed
+  loses nothing beyond what the hypertree argument loses, and that deriving consecutive randomizer
+  candidates from one PRF output does not weaken the bound. Under the proof of ePrint 2025/055 as written,
+  the `l1` profile gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under the
+  multi-target assumption that SLH-DSA also relies on.
+* One public seed is good for 2^20 one-time keys, about 262,000 transactions with 4-leaf trees. The
+  account refuses signatures past that, and there is no way yet to move an account to a new seed.

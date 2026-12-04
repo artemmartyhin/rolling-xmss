@@ -15,7 +15,7 @@
 //!   tree node   type 2  a = height  b = index               N = H_N(tweak ‖ left ‖ right), index = leaf >> height
 //!   message     type 3  a = leaf                            D = keccak256(tweak ‖ rho ‖ msg32), digits from the top bits
 //! signature = be32(leaf) ‖ rho(RHO_LEN) ‖ sig[CHAINS] × N ‖ auth[h] × N
-pub use crate::ts_params::{CHAINS, LOGW, N, PROFILE, RHO_LEN, SEED_LEN, TARGET};
+pub use crate::ts_params::{CHAINS, LOGW, LOG_LIFETIME, MAX_TRIES, N, PROFILE, RHO_LEN, SEED_LEN, TARGET};
 use crate::{be32, keccak, H};
 
 pub const WMAX: u32 = (1 << LOGW) - 1;
@@ -93,17 +93,21 @@ fn rho_step(base: &Rho, ctr: u32) -> Rho {
 pub fn rho_candidate(sk: &H, leaf: u32, msg: &H, ctr: u32) -> Rho {
     rho_step(&rho_base(sk, leaf, msg), ctr)
 }
-/// First randomizer (from candidate `from` on) whose digits hit the target sum.
-pub fn find_rho(sk: &H, ps: &Seed, leaf: u32, msg: &H, from: u32) -> (Rho, u32) {
+/// First randomizer (from candidate `from` on) whose digits hit the target sum, or None after MAX_TRIES
+/// candidates. The cap is the K of the security bound (ePrint 2025/055, Definition 15); with the expected
+/// number of tries 64 times smaller, running into it has probability below 2^-90.
+pub fn try_find_rho(sk: &H, ps: &Seed, leaf: u32, msg: &H, from: u32) -> Option<(Rho, u32)> {
     let base = rho_base(sk, leaf, msg);
-    let mut ctr = from;
-    loop {
+    for ctr in from..from.saturating_add(MAX_TRIES) {
         let rho = rho_step(&base, ctr);
         if digit_sum(&digits(ps, leaf, &rho, msg)) == TARGET {
-            return (rho, ctr);
+            return Some((rho, ctr));
         }
-        ctr += 1;
     }
+    None
+}
+pub fn find_rho(sk: &H, ps: &Seed, leaf: u32, msg: &H, from: u32) -> (Rho, u32) {
+    try_find_rho(sk, ps, leaf, msg, from).expect("no randomizer within MAX_TRIES")
 }
 fn ots_pk(sk: &H, ps: &Seed, leaf: u32) -> Vec<V> {
     (0..CHAINS as u32).map(|i| chain(ps, leaf, i, 0, WMAX, sk_i(sk, leaf, i))).collect()

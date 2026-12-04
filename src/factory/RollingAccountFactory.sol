@@ -58,6 +58,8 @@ contract RollingAccountFactory {
             created := create2(0, add(code, 32), mload(code), root)
         }
         if (created != account) revert CreateFailed();
+        // The only thing that ran before this event is the 10-byte loader of the clone, which calls nothing.
+        // forge-lint: disable-next-line(reentrancy-events)
         emit AccountCreated(account, pubSeed, root);
         RollingAccountClone(payable(account)).initialize(root);
     }

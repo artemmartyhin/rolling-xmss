@@ -100,8 +100,8 @@ impl Wallet {
     /// Root of hot tree `tree`, or of the recovery tree (argument ignored).
     pub fn root(&self, tree: u32) -> Result<ts::V, String> {
         let t = if self.kind == "recovery" { RECOVERY_BASE >> self.height } else { tree };
-        if self.kind == "hot" && (t as u64) << self.height >= RECOVERY_BASE as u64 {
-            return Err("hot leaf space exhausted".into());
+        if self.kind == "hot" && ((t as u64) + 1) << self.height > 1u64 << ts::LOG_LIFETIME {
+            return Err(format!("tree {t} is beyond the seed's lifetime of 2^{} one-time keys", ts::LOG_LIFETIME));
         }
         Ok(ts::root(&self.sk()?, &self.seed()?, self.height, t))
     }
@@ -124,8 +124,11 @@ impl Wallet {
                 self.nonce
             ));
         }
-        if (chain_nonce + 1) << self.height > RECOVERY_BASE as u64 {
-            return Err("hot leaf space exhausted".into());
+        if (chain_nonce + 1) << self.height > 1u64 << ts::LOG_LIFETIME {
+            return Err(format!(
+                "this seed has reached its lifetime of 2^{} one-time keys; move to an account with a new seed",
+                ts::LOG_LIFETIME
+            ));
         }
         if chain_nonce > self.nonce {
             self.nonce = chain_nonce;
@@ -170,7 +173,8 @@ impl Wallet {
                     });
                 }
                 let leaf = self.base() + self.signed.len() as u32;
-                let (rho, _) = ts::find_rho(&sk, &seed, leaf, msg, 0);
+                let (rho, _) = ts::try_find_rho(&sk, &seed, leaf, msg, 0)
+                    .ok_or("no randomizer found within the cap; this message cannot be signed with this key")?;
                 self.signed.push(hx(msg));
                 self.rhos.push(hx(&rho));
                 changed = true;

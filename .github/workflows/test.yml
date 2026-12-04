@@ -29,3 +29,6 @@ jobs:
 
       - name: Test
         run: forge test -vv
+
+      - name: Independent verifier, written from the specification, against the signer's vectors
+        run: python3 tools/ref_verify.py

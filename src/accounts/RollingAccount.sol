@@ -2,7 +2,7 @@
 pragma solidity 0.8.28;
 
 import {TSXMSS} from "../libraries/TSXMSS.sol";
-import {TS_N_SHIFT} from "../libraries/TSParams.sol";
+import {TS_MAX_LEAF, TS_N_SHIFT} from "../libraries/TSParams.sol";
 
 /// @title RollingAccount
 /// @notice Smart account owned by a rolling chain of tiny TS-XMSS trees: one tree per transaction.
@@ -364,10 +364,10 @@ contract RollingAccount {
         // forge-lint: disable-next-line(unsafe-typecast)
         nonce = uint64(s & NONCE_MASK);
         // The root already binds the tree index (it is hashed into every node), so the second condition
-        // cannot fail for a root that was built for tree `nonce`. It is kept as an explicit invariant,
-        // and it keeps hot leaves below RECOVERY_BASE: a 32-bit leaf of tree `nonce` exists only while
-        // nonce << height fits.
-        ok = ok && leaf >> hotHeight == nonce && leaf < RECOVERY_BASE;
+        // cannot fail for a root that was built for tree `nonce`. It is kept as an explicit invariant.
+        // The third enforces the lifetime the parameter set was sized for: at most TS_MAX_LEAF one-time
+        // keys under one public seed. It also keeps hot leaves far below RECOVERY_BASE.
+        ok = ok && leaf >> hotHeight == nonce && leaf < TS_MAX_LEAF;
         if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }
 

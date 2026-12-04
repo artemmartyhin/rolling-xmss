@@ -14,6 +14,10 @@ Account: `0x4381aa64C33df62B11ADAc71367a945B698b7F47`
 | First user operation (creates the account's deposit and nonce records in the EntryPoint) | 339,410 | `0x2826723bcdc3e68b32226f95c79e74d84215c46b1cce32d48c070c7d2d4f6e82` |
 | Second user operation | 143,560 | `0xe93dd9300a59c1ea0432e7c950e54dce4cc40f19332748286b6f7b9d5b527b3c` |
 
+This account was made with an earlier parameter set (16-byte randomizer, signatures 8 bytes shorter;
+commit `ad4e9b0`). The randomizer is 24 bytes since, see `docs/SECURITY.md`, so the current signer does not
+produce signatures this account accepts, and it refuses the old wallet files by their profile name.
+
 After each operation the root stored in the account equalled the root the wallet computes for the next
 tree, and the account paid for its own gas from its balance.
 
@@ -23,7 +27,7 @@ Three things went wrong on the way and are worth knowing:
   costs 1,567,398 gas on an anvil fork and about 11 million on the live network, and the first user
   operation 176,393 against 339,410. `forge script` estimates gas with local rules, so the first attempt
   ran out of gas. Pass `--gas-estimate-multiplier` as shown below. A steady-state operation, which creates
-  no new state, is 143,560 live against 112,837 in the local tests.
+  no new state, is 143,560 live against about 113,000 in the local tests.
 * **150k of verification gas was not enough for the first operation.** The EntryPoint answered
   "AA21 didn't pay prefund": depositing the prefund creates a storage record, which did not fit. The
   script now sets 1,500,000; unused gas is not charged.

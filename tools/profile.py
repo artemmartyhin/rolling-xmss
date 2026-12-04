@@ -1,23 +1,33 @@
 """Generate the TS-XMSS parameter set for both sides: src/libraries/TSParams.sol and signer/src/ts_params.rs.
 
-    python tools/profile.py l1        NIST level 1 convention, as SLH-DSA-128: every hash value is 16 bytes
-    python tools/profile.py ef 12     bounds of ePrint 2025/055 (scripts: b-wagn/hashsig-parameters,
-                                      lower_bounds.py) for 2^12 one-time keys under one public seed
-    python tools/profile.py ef 20     same for 2^20 keys
+    python tools/profile.py l1        16-byte hash values and seed, as in SLH-DSA-128 (NIST level 1)
+    python tools/profile.py ef 20     every size from the bounds of ePrint 2025/055, Section 6
+    python tools/profile.py ef 12     the same for a lifetime of 2^12 one-time keys instead of 2^20
     python tools/profile.py l1 --tries 16     let the signer grind longer: 2^16 expected tries instead of 2^12
 
-Both target 128 bits classical / 64 bits quantum. They differ in what is subtracted for reduction loss:
-"l1" relies on distinct tweaks to rule out multi-target attacks (the SPHINCS+ argument); "ef" pays for the
-lifetime, the number of chains and the chain length explicitly, which makes every value longer.
-The target sum is the largest one the signer hits within 2^tries expected tries (exact count, no
-approximation; default 12). A higher target sum means fewer chain steps for the verifier and more hashing
-for the signer. Whether a target sum far from the mean costs any security is an open question, see README.
+Both target 128 bits classical / 64 bits quantum and differ in which security argument sizes the hash:
+
+  l1  relies on multi-target properties of the tweakable hash, where distinct tweaks make every target
+      separate (the tight SPHINCS+ argument of ePrint 2022/346). 128-bit values are then enough.
+  ef  follows ePrint 2025/055, whose proof uses single-target preimage resistance and undetectability and
+      pays for guessing the epoch, the chain and the position: log(lifetime * chains * 2^(2w)) extra bits.
+
+The lifetime is the number of one-time keys ever made under one public seed (default 2^20). The account
+enforces it. The randomizer length follows Parameter Requirement 2 of 2025/055 in every profile, l1
+included: SLH-DSA does not grind its randomizer, so its 128-bit randomizer is no precedent for a scheme
+that does. K in that requirement is the cap on the signer's tries, set to 64 times the expected number
+(the signer then fails with probability below 2^-90).
+
+The target sum is the largest one the signer hits within 2^tries expected tries (exact count; default
+12). ePrint 2025/1332 chooses its target sums the same way. In the bounds it enters only through K.
 """
 import math
 import sys
 
 KC, KQ, LOGW = 128, 64, 4
 LOG_K = 12  # log2 of the signer's expected tries; set by --tries
+CAP_EXTRA = 6  # the signer gives up after 2^(LOG_K + CAP_EXTRA) tries; this cap is the K of the bounds
+DEFAULT_LIFETIME = 20  # log2 of the one-time keys allowed under one public seed
 L5, L3, L12 = math.log2(5), math.log2(3), math.log2(12)
 
 
@@ -25,7 +35,17 @@ def to_bytes(bits):
     return math.ceil(bits / 8)
 
 
+def rho_bits(log_lifetime):
+    """Parameter Requirement 2 of ePrint 2025/055, equation (14), with q_s = lifetime and K = the cap."""
+    log_cap = LOG_K + CAP_EXTRA
+    return max(
+        math.ceil(KC + L5 + log_lifetime + log_cap + 1),
+        math.ceil(2 * (KQ + L5 + L3 + log_cap) + log_lifetime),
+    )
+
+
 def ef(log_lifetime):
+    """Parameter Requirements 2 and 3 of ePrint 2025/055, equations (13), (15), (16)."""
     msg_bits = max(math.ceil(KC + L5 + 1), math.ceil(2 * (KQ + L5 + 1) + 3))
     chains = math.ceil(msg_bits / LOGW)
     hash_bits = max(
@@ -33,13 +53,34 @@ def ef(log_lifetime):
         math.ceil(2 * (KQ + L5 + 2 * LOGW + log_lifetime + math.log2(chains) + L12)),
     )
     seed_bits = max(math.ceil(KC + L5 + 3), math.ceil(2 * (KQ + L5 + 2) + 5))
-    rho_bits = max(
-        math.ceil(KC + L5 + log_lifetime + LOG_K + 1),
-        math.ceil(2 * (KQ + L5 + L3 + LOG_K) + log_lifetime),
-    )
-    return dict(N=to_bytes(hash_bits), SEED=to_bytes(seed_bits), RHO=to_bytes(rho_bits), CHAINS=chains,
+    return dict(N=to_bytes(hash_bits), SEED=to_bytes(seed_bits), RHO=to_bytes(rho_bits(log_lifetime)), CHAINS=chains,
                 note=f"ePrint 2025/055 bounds, 2^{log_lifetime} one-time keys per seed: "
-                     f"hash >= {hash_bits} bits, message hash >= {msg_bits}, seed >= {seed_bits}, rho >= {rho_bits}")
+                     f"hash >= {hash_bits} bits, message hash >= {msg_bits}, seed >= {seed_bits}, rho >= {rho_bits(log_lifetime)}")
+
+
+def l1(log_lifetime):
+    return dict(N=16, SEED=16, RHO=to_bytes(rho_bits(log_lifetime)), CHAINS=32,
+                note=f"16-byte hash values and seed as in SLH-DSA-128, 128-bit message hash, "
+                     f"randomizer >= {rho_bits(log_lifetime)} bits, 2^{log_lifetime} one-time keys per seed")
+
+
+def parse(args):
+    """Returns (name, params dict with LIFETIME, target sum, expected tries)."""
+    global LOG_K
+    args = list(args)
+    if "--tries" in args:
+        i = args.index("--tries")
+        LOG_K = int(args[i + 1])
+        del args[i:i + 2]
+    kind = args[0] if args else "l1"
+    ll = int(args[1]) if len(args) > 1 else DEFAULT_LIFETIME
+    p = l1(ll) if kind == "l1" else ef(ll)
+    name = kind if ll == DEFAULT_LIFETIME else f"{kind}{ll}"
+    if LOG_K != 12:
+        name += f"-t{LOG_K}"
+    p["LIFETIME"] = ll
+    p["TARGET"], p["TRIES"] = target_sum(p["CHAINS"], 1 << LOGW)
+    return name, p
 
 
 def target_sum(chains, w):
@@ -56,26 +97,11 @@ def target_sum(chains, w):
 
 
 def main():
-    global LOG_K
-    args = sys.argv[1:]
-    if "--tries" in args:
-        i = args.index("--tries")
-        LOG_K = int(args[i + 1])
-        del args[i:i + 2]
-    kind = args[0] if args else "l1"
-    if kind == "l1":
-        p = dict(N=16, SEED=16, RHO=16, CHAINS=32, note="NIST level 1 convention: 16-byte values, 128-bit message hash")
-        name = "l1"
-    else:
-        ll = int(args[1])
-        p = ef(ll)
-        name = f"ef{ll}"
-    if LOG_K != 12:
-        name += f"-t{LOG_K}"
+    name, p = parse(sys.argv[1:])
     n, seed, rho, chains = p["N"], p["SEED"], p["RHO"], p["CHAINS"]
     assert seed + 10 <= 32 and rho <= 32 and n <= 32
     w = 1 << LOGW
-    target, tries = target_sum(chains, w)
+    target, tries, lifetime = p["TARGET"], p["TRIES"], p["LIFETIME"]
     steps = chains * (w - 1) - target
     head = f"profile {name}: {p['note']}. Signer: {tries:.0f} expected tries. Verifier: {steps} chain steps."
 
@@ -102,6 +128,7 @@ uint256 constant TS_LOGW = {LOGW};
 uint256 constant TS_WMAX = {w - 1};
 uint256 constant TS_CHAINS = {chains};
 uint256 constant TS_TARGET = {target};
+uint256 constant TS_MAX_LEAF = {1 << lifetime}; // one-time keys allowed under one public seed
 uint256 constant TS_TOP_SHIFT = {256 - LOGW};
 uint256 constant TS_CHAINS_OFF = {4 + rho}; // leaf(4) | rho
 uint256 constant TS_SIG_FIXED = {4 + rho + chains * n}; // ... | chain values
@@ -115,13 +142,18 @@ uint256 constant TS_NODE_IN = {32 + 2 * n};
 """
     rs = f"""// GENERATED by tools/profile.py, do not edit. Must match src/libraries/TSParams.sol.
 // {head}
-pub const PROFILE: &str = "{name}";
+/// Name and every size: a wallet made for one parameter set is refused by a signer built for another.
+pub const PROFILE: &str = "{name}/N{n}/S{seed}/R{rho}/C{chains}/T{target}/L{lifetime}";
 pub const N: usize = {n};
 pub const SEED_LEN: usize = {seed};
 pub const RHO_LEN: usize = {rho};
 pub const LOGW: usize = {LOGW};
 pub const CHAINS: usize = {chains};
 pub const TARGET: u32 = {target};
+/// log2 of the one-time keys allowed under one public seed.
+pub const LOG_LIFETIME: u32 = {lifetime};
+/// The signer gives up on a message after this many randomizers (64 times the expected number).
+pub const MAX_TRIES: u32 = {1 << (LOG_K + CAP_EXTRA)};
 """
     open("src/libraries/TSParams.sol", "w", encoding="utf-8", newline="\n").write(sol)
     open("signer/src/ts_params.rs", "w", encoding="utf-8", newline="\n").write(rs)
@@ -129,4 +161,5 @@ pub const TARGET: u32 = {target};
     print(f"N={n} seed={seed} rho={rho} chains={chains} target={target} sig={4 + rho + chains * n}+{n}h bytes")
 
 
-main()
+if __name__ == "__main__":
+    main()

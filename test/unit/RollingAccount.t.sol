@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
+import {TS_MAX_LEAF} from "src/libraries/TSParams.sol";
 import {RollingAccount} from "src/accounts/RollingAccount.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
@@ -222,6 +223,26 @@ contract RollingAccountTest is SignerTest {
         bytes memory forged = _tsSignWith(SK, RH, RBASE, acct.recoverDigest(r1));
         vm.expectRevert(RollingAccount.BadSignature.selector);
         acct.recover(r1, forged);
+    }
+
+    /// The parameter set is sized for a fixed number of one-time keys under one seed. Past it, a
+    /// signature is refused even though it is cryptographically valid for the stored root.
+    function test_lifetime_of_the_seed_is_enforced() public {
+        uint256 lastTree = (TS_MAX_LEAF >> H) - 1;
+        bytes memory data = abi.encodeCall(Target.set, (1));
+
+        // jump to the last tree inside the lifetime: it still works
+        vm.store(address(acct), bytes32(0), bytes32(uint256(_root(lastTree)) | lastTree));
+        bytes32 next = _root(lastTree + 1);
+        bytes memory sig = _sign(uint32(lastTree << H), acct.digest(address(target), 0, data, next));
+        (bool success,) = acct.execute(address(target), 0, data, next, sig);
+        assertTrue(success);
+
+        // the next tree is the first one past the lifetime
+        bytes32 after_ = _root(lastTree + 2);
+        sig = _sign(uint32((lastTree + 1) << H), acct.digest(address(target), 0, data, after_));
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.execute(address(target), 0, data, after_, sig);
     }
 
     function test_constructor_rejects_bad_heights() public {
