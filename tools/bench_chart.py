@@ -7,7 +7,7 @@ signature (16 gas per byte), sorted by the total. Colours: slots 1 and 2 of a pa
 colour-blind separation; names and numbers are in text ink, never in the series colour.
 """
 ROWS = [  # name, kind, signature bytes, verification gas
-    ("this repository (TS-XMSS, tree of 1,024)", "stateful", 692, 23980),
+    ("rolling-xmss", "stateful, tree of 1,024", 692, 23980),
     ("QVault", "stateful", 916, 46759),
     ("RivaLabs FORS+C", "one key per transaction", 2448, 33124),
     ("leanSphincs-s (SPHINCS-)", "stateless", 4164, 40216),
