@@ -62,9 +62,10 @@ The post-quantum signature adds about 34,000 gas to a user operation, 43% over t
 that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). Under Amsterdam
 rules the two cost 135,591 and 93,357.
 
-On the live Sepolia network (2026-12-03, account `0x4381aa64C33df62B11ADAc71367a945B698b7F47`) a
-steady-state user operation cost 143,560 gas and the account's first one 339,410; Sepolia now prices
-state creation much higher than the local EVM used for the table above. Details and transaction hashes
+On the live Sepolia network (2026-12-03) the factory is at `0xda576f1af4b24fe68be0639897d1ae52a7f31b3c` and
+an account made by it at `0xfAb6ef8029F96963edD7982d7511C583727EA489`. Creating the account cost 535,167
+gas, its first user operation 340,651 and a steady-state one 144,847; Sepolia now prices state creation
+much higher than the local EVM used for the table above. Details and transaction hashes
 are in [docs/TESTNET.md](docs/TESTNET.md).
 
 Creating an account. Deploying the full contract costs about 1.6 million gas under the old rules and

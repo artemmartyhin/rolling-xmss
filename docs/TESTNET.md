@@ -4,9 +4,32 @@
 operation through the EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), signed by the
 stateful wallet of the Rust signer. The broadcaster acts as its own bundler and calls `handleOps` directly.
 
-## Live run on Sepolia, 2026-12-03
+## Live on Sepolia
 
-Account: `0x4381aa64C33df62B11ADAc71367a945B698b7F47`
+Current parameter set (`l1`, 24-byte randomizer), through the factory, 2026-12-03:
+
+| | Address or transaction | Gas |
+|---|---|---|
+| Factory | `0xda576f1af4b24fe68be0639897d1ae52a7f31b3c` | 14,490,409 to deploy, once for everybody |
+| Implementation behind the clones | `0x0ee1e69557277d28bD2045fC2E15092c4B76B489` | included above |
+| Account, a 131-byte clone | `0xfAb6ef8029F96963edD7982d7511C583727EA489` | 535,167 to create (`0x8ff34d6881cfe6459f8abc5bc5d1e8faad2478436ad8520190b55403b2743ad7`) |
+| First user operation | `0xd47e096a4bf4df9b95d3b1d6ff436e2b566ebcc20a2ef66d0059826f2609ec49` | 340,651 |
+| Second user operation | `0x9735284479f60441d5d5f86fdd18c197c16287e04f8b93aa408b72b9fb4ab32a` | 144,847 |
+
+The account's code is 131 bytes and it answers `pubSeed()` and `entryPoint()` from that code. After each
+operation its root equalled the root the wallet computes for the next tree. Local tests under the Amsterdam
+profile predicted 536,207 for creation and 139,936 for a steady-state operation through a clone.
+
+The factory deployment needs an explicit gas limit: it uses 14.5 million gas, the limit per transaction is
+16,777,216, and `forge script` would estimate it with the old rules.
+
+    cast send --rpc-url <rpc> --account sepolia-deployer --gas-limit 16500000       --create $(forge inspect src/factory/RollingAccountFactory.sol:RollingAccountFactory bytecode)
+
+After that, `FACTORY=<address>` in the environment of the script below makes the account a clone.
+
+## The first live run, 2026-12-03
+
+Account, deployed as a full contract: `0x4381aa64C33df62B11ADAc71367a945B698b7F47`
 
 | Step | Gas | Transaction |
 |---|---|---|

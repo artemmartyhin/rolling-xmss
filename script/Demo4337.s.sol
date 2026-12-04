@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Script, console} from "forge-std/Script.sol";
 import {RollingAccount4337} from "src/accounts/RollingAccount4337.sol";
+import {RollingAccountFactory} from "src/factory/RollingAccountFactory.sol";
 import {PackedUserOperation} from "src/interfaces/IAccount.sol";
 
 interface IEntryPoint {
@@ -20,6 +21,8 @@ interface IEntryPoint {
 ///      Environment:
 ///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2`
 ///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery 3 <pubSeed>`
+///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 131-byte clone
+///                         made by it instead of a full contract.
 ///        ACCOUNT          optional: an account deployed by an earlier run. Skips deployment and funding and
 ///                         only sends a user operation, signed for the account's current transaction number.
 contract Demo4337 is Script {
@@ -77,7 +80,17 @@ contract Demo4337 is Script {
         RollingAccount4337 acct = RollingAccount4337(payable(vm.envOr("ACCOUNT", address(0))));
         if (address(acct) == address(0)) {
             vm.startBroadcast();
-            acct = new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryRoot, RECOVERY_HEIGHT, address(EP));
+            address factory = vm.envOr("FACTORY", address(0));
+            if (factory == address(0)) {
+                acct = new RollingAccount4337(pubSeed, root0, HEIGHT, recoveryRoot, RECOVERY_HEIGHT, address(EP));
+            } else {
+                acct = RollingAccount4337(
+                    payable(RollingAccountFactory(factory)
+                            .createAccount(
+                                pubSeed, root0, uint8(HEIGHT), recoveryRoot, uint8(RECOVERY_HEIGHT), address(EP)
+                            ))
+                );
+            }
             (bool funded,) = address(acct).call{value: FUNDING}("");
             require(funded, "funding failed");
             vm.stopBroadcast();
