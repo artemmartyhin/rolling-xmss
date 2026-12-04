@@ -1,5 +1,5 @@
-//! Reference signer for the pq-dojo exercises: WOTS+ (one-time) and XMSS (many-time) built from keccak256 only.
-//! This side is GIVEN. The Solidity verifiers are the exercises.
+//! Signer for the reference WOTS+ (one-time) and XMSS (many-time) schemes, built from keccak256 only.
+//! The matching Solidity verifiers are in src/reference.
 //!
 //!   signer vectors <out_dir>                          write test/vectors/wots.json + xmss.json
 //!   signer root  <skSeed> <pubSeed> <height>          print XMSS root

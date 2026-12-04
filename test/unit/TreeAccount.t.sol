@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
 import {TreeAccount} from "src/accounts/TreeAccount.sol";
-import {PQAccount} from "src/dojo/PQAccount.sol";
+import {PQAccount} from "src/reference/PQAccount.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
 
@@ -177,15 +177,15 @@ contract TreeAccountTest is SignerTest {
         a10.rotate(r1, sig);
         emit log_named_uint("TreeAccount rotate: whole transaction gas", _lastTxGas());
 
-        // the dojo account (WOTS+ w=16 with checksum, 32-byte hashes, Solidity loops), same empty call
-        bytes memory ps32 = abi.encodePacked(keccak256("dojo-pub"));
+        // the reference account (WOTS+ with checksum chains, 32-byte hashes, Solidity loops), same empty call
+        bytes memory ps32 = abi.encodePacked(keccak256("test-pub"));
         PQAccount old =
-            new PQAccount(keccak256("dojo-pub"), abi.decode(_signer("root", ps32, 4, 0, 0, false), (bytes32)), 4);
+            new PQAccount(keccak256("test-pub"), abi.decode(_signer("root", ps32, 4, 0, 0, false), (bytes32)), 4);
         sig = _signer("sign", ps32, 4, 0, old.digest(to, 0, ""), true);
         cd = abi.encodeCall(PQAccount.execute, (to, 0, "", sig));
         (ok,) = address(old).call(cd);
         assertTrue(ok);
-        emit log_named_uint("dojo PQAccount signature bytes (h=4)", sig.length);
-        emit log_named_uint("dojo PQAccount execute: whole transaction gas", _lastTxGas());
+        emit log_named_uint("reference PQAccount signature bytes (h=4)", sig.length);
+        emit log_named_uint("reference PQAccount execute: whole transaction gas", _lastTxGas());
     }
 }

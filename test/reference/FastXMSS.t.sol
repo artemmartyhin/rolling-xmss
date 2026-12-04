@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {FastXMSS} from "src/dojo/FastXMSS.sol";
+import {FastXMSS} from "src/reference/FastXMSS.sol";
 import {WotsHarness, XmssHarness} from "test/utils/Harness.sol";
 
 contract FastHarness {

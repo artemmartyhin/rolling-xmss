@@ -113,7 +113,7 @@ values only add calldata.
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one stand for comparing verifiers |
 | `audits/` | Slither and Aderyn reports with a triage of every finding |
-| `src/dojo/`, `test/dojo/` | the WOTS+ and XMSS exercises this grew out of |
+| `src/reference/`, `test/reference/` | the starting point: plain WOTS+ with checksum chains and 32-byte hashes, XMSS and an account on top, written the obvious way. Kept as the baseline that the 468k to 67k comparison refers to |
 
 ## Run
 

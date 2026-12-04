@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import {WOTSPlus} from "./WOTSPlus.sol";
 
-/// @title XMSS verifier (Day 2–3 exercise)
+/// @title XMSS verifier (reference)
 /// @notice Many-time signature: a Merkle tree whose leaves are WOTS+ compressed public keys (one per leaf index).
 ///         Signature bytes: be32(leaf) ‖ wotsSig (67 × 32) ‖ authPath (height × 32).
 ///         Node(height, index) = keccak256(pubSeed ‖ be32(height) ‖ be32(index) ‖ left ‖ right), height of the PARENT (1..h).

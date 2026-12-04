@@ -3,10 +3,10 @@ pragma solidity ^0.8.28;
 
 import {XMSS} from "./XMSS.sol";
 
-/// @title PQAccount (Day 4–5 exercise)
+/// @title PQAccount (reference)
 /// @notice Minimal smart account whose owner key is an XMSS root instead of an ECDSA address.
 ///         Intended as EIP-7702 delegation target or a standalone account.
-///         THE lesson of this file: one-time keys. A leaf used twice leaks the private chain values →
+///         The point of this file: one-time keys. A leaf used twice leaks the private chain values →
 ///         the account MUST remember every used leaf and reject reuse, forever.
 contract PQAccount {
     bytes32 public immutable pubSeed;

@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {XmssHarness} from "test/utils/Harness.sol";
 
-/// Day 2–3. Vectors: test/vectors/xmss.json (height 4, 16 one-time keys).
+/// Reference XMSS verifier. Vectors: test/vectors/xmss.json (height 4, 16 one-time keys).
 contract XMSSTest is Test {
     XmssHarness h;
     string json;

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {WOTSPlus} from "src/dojo/WOTSPlus.sol";
-import {XMSS} from "src/dojo/XMSS.sol";
+import {WOTSPlus} from "src/reference/WOTSPlus.sol";
+import {XMSS} from "src/reference/XMSS.sol";
 
 /// @dev External wrappers so tests can pass `bytes calldata` into the libraries and measure gas per call.
 contract WotsHarness {

@@ -1,6 +1,4 @@
-'forge clean' running (wd: F:\Work\pq-dojo)
 'forge config --json' running
-'forge build --build-info --deny never --skip ./test/** ./script/** --force' running (wd: F:\Work\pq-dojo)
 **THIS CHECKLIST IS NOT COMPLETE**. Use `--show-ignored-findings` to show all the results.
 Summary
  - [assembly](#assembly) (7 results) (Informational)

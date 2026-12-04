@@ -15,7 +15,7 @@ a current version.
 
 Reproduce:
 
-    slither . --filter-paths "lib/|test/|src/dojo/|bench/|script/" --checklist > audits/slither.md
+    slither . --filter-paths "lib/|test/|src/reference/|bench/|script/" --checklist > audits/slither.md
     aderyn . -i src/accounts,src/libraries,src/interfaces,src/factory -o audits/aderyn.md
     forge lint src/accounts src/libraries src/interfaces src/factory
 

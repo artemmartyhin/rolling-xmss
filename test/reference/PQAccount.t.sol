@@ -2,13 +2,13 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {PQAccount} from "src/dojo/PQAccount.sol";
+import {PQAccount} from "src/reference/PQAccount.sol";
 import {Target} from "test/utils/Target.sol";
 
-/// Day 4–5. Uses the Rust signer through FFI: build it first (`cd signer && cargo build --release`).
+/// Reference account. Uses the Rust signer through FFI: build it first (`cd signer && cargo build --release`).
 contract PQAccountTest is Test {
-    bytes32 constant SK = keccak256("dojo-sk");
-    bytes32 constant PS = keccak256("dojo-pub");
+    bytes32 constant SK = keccak256("test-sk");
+    bytes32 constant PS = keccak256("test-pub");
     uint32 constant H = 4;
 
     PQAccount acct;
@@ -49,7 +49,7 @@ contract PQAccountTest is Test {
         assertFalse(acct.isLeafUsed(1));
     }
 
-    /// THE lesson: a one-time key used twice must be rejected even with a fresh, valid signature.
+    /// A one-time key used twice must be rejected even with a fresh, valid signature.
     function test_leaf_reuse_rejected() public {
         bytes memory data = abi.encodeCall(Target.set, (1));
         acct.execute(address(target), 0, data, _sign(3, acct.digest(address(target), 0, data)));

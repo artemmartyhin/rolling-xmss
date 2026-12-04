@@ -10,11 +10,11 @@ import {TSXMSS} from "src/libraries/TSXMSS.sol";
 abstract contract SignerTest is Test {
     string internal constant SIGNER = "signer/target/release/signer";
     /// @dev Secret seed of the hot signer.
-    bytes32 internal constant SK = keccak256("dojo-sk");
+    bytes32 internal constant SK = keccak256("test-sk");
     /// @dev Secret seed of the cold recovery signer. Unrelated to SK: whoever steals the hot seed must
     ///      not get the recovery keys with it.
-    bytes32 internal constant SK_COLD = keccak256("dojo-sk-cold");
-    bytes32 internal constant PS = keccak256("dojo-pub");
+    bytes32 internal constant SK_COLD = keccak256("test-sk-cold");
+    bytes32 internal constant PS = keccak256("test-pub");
 
     /// @dev The first SEED_LEN bytes of PS, as the signer CLI expects them.
     function _seed() internal pure returns (bytes memory b) {

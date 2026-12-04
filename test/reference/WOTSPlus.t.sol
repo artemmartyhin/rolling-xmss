@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {WotsHarness} from "test/utils/Harness.sol";
 
-/// Day 1. Make these green by implementing src/WOTSPlus.sol. Vectors: test/vectors/wots.json (from `signer vectors`).
+/// Reference WOTS+ verifier. Vectors: test/vectors/wots.json (from `signer vectors`).
 contract WOTSPlusTest is Test {
     WotsHarness h;
     string json;

@@ -19,9 +19,9 @@ quote_style = "double"
 number_underscore = "preserve"
 
 [lint]
-# The exercises under src/dojo are kept as written; tests may use cheatcodes and several contracts per file.
+# The straightforward reference contracts are kept as first written; tests may use cheatcodes and several contracts per file.
 exclude_lints = ["unsafe-cheatcode", "multi-contract-file", "screaming-snake-case-immutable"]
-ignore = ["src/dojo/**", "test/dojo/**"]
+ignore = ["src/reference/**", "test/reference/**"]
 
 # Gas rules of the Amsterdam upgrade (live on Sepolia since 2026): state creation costs far more.
 # FOUNDRY_PROFILE=amsterdam forge test
