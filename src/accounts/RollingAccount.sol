@@ -2,7 +2,7 @@
 pragma solidity 0.8.28;
 
 import {TSXMSS} from "../libraries/TSXMSS.sol";
-import {TS_MAX_LEAF, TS_N_SHIFT} from "../libraries/TSParams.sol";
+import {TS_LOG_LIFETIME, TS_N_SHIFT, TS_SEED_LEN} from "../libraries/TSParams.sol";
 
 /// @title RollingAccount
 /// @notice Smart account owned by a rolling chain of tiny TS-XMSS trees: one tree per transaction.
@@ -359,16 +359,32 @@ contract RollingAccount {
         returns (bool ok, uint64 nonce, uint32 leaf)
     {
         uint256 s = _rootAndNonce;
-        (bytes32 seed, uint256 hotHeight,,) = _config();
-        (ok, leaf) = TSXMSS.verify(seed, hotHeight, bytes32(s), d, sig);
         // forge-lint: disable-next-line(unsafe-typecast)
         nonce = uint64(s & NONCE_MASK);
+        (bytes32 seed, uint256 hotHeight,,) = _config();
+        // A public seed is sized for 2^TS_LOG_LIFETIME one-time keys. Transactions are grouped into epochs
+        // of that many leaves; each epoch has its own seed and counts its trees from zero.
+        uint256 treesPerEpochLog = TS_LOG_LIFETIME - hotHeight;
+        uint256 tree = nonce & ((1 << treesPerEpochLog) - 1);
+        (ok, leaf) = TSXMSS.verify(_epochSeed(seed, nonce >> treesPerEpochLog), hotHeight, bytes32(s), d, sig);
         // The root already binds the tree index (it is hashed into every node), so the second condition
-        // cannot fail for a root that was built for tree `nonce`. It is kept as an explicit invariant.
-        // The third enforces the lifetime the parameter set was sized for: at most TS_MAX_LEAF one-time
-        // keys under one public seed. It also keeps hot leaves far below RECOVERY_BASE.
-        ok = ok && leaf >> hotHeight == nonce && leaf < TS_MAX_LEAF;
+        // cannot fail for a root that was built for this tree. It is kept as an explicit invariant: the
+        // leaf must be one of the 2^height leaves of the tree this transaction number maps to, which also
+        // keeps every hot leaf below 2^TS_LOG_LIFETIME and far from RECOVERY_BASE.
+        ok = ok && leaf >> hotHeight == tree;
         if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
+    }
+
+    /// @dev Public seed of an epoch: the account's seed for epoch 0, afterwards a hash of it and the epoch
+    ///      number. Later seeds are public and predictable, like the first one; what they add is a fresh
+    ///      set of tweaks, so that no seed ever covers more one-time keys than it was sized for.
+    function _epochSeed(bytes32 seed, uint256 epoch) internal pure returns (bytes32 derived) {
+        if (epoch == 0) return seed;
+        assembly ("memory-safe") {
+            mstore(0x00, seed)
+            mstore(TS_SEED_LEN, shl(224, epoch))
+            derived := keccak256(0x00, add(TS_SEED_LEN, 4))
+        }
     }
 
     /// @dev `_tryRoll` that reverts with BadSignature instead of returning false.

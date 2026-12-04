@@ -114,8 +114,8 @@ These are the points where the claims above are an argument of mine rather than 
    rolling account has a new small tree per transaction, and the root of tree `n + 1` is part of the
    message signed by tree `n`. All trees are subtrees of one virtual tree with global leaf and node
    indices, so every hash call in the lifetime has its own tweak and the multi-target counts of the bound
-   apply with `L` equal to all leaves ever used. That is why the lifetime is a property of the seed, and
-   why the account enforces `TS_MAX_LEAF`. What is not written down anywhere is the composition step:
+   apply with `L` equal to all leaves ever used under that seed. That is why the lifetime is a property
+   of the seed, and why the account moves to a new seed after `2^LOG_LIFETIME` leaves (deviation 7). What is not written down anywhere is the composition step:
    that accepting a root because the previous tree signed it loses nothing beyond the sum of the two
    forgery probabilities. It is the hypertree argument of XMSS^MT and SPHINCS+, applied by analogy.
 2. **The randomizer is derived, not sampled.** The paper samples each candidate uniformly. The signer
@@ -135,10 +135,29 @@ These are the points where the claims above are an argument of mine rather than 
 6. **The account.** Replay, domain separation between `execute`, batches, recovery and user operations,
    and the rule that a failed call still consumes the key are outside every paper cited here.
 
-## 4. What was checked mechanically
+7. **Later seeds are derived.** After `2^LOG_LIFETIME` leaves the account uses
+   `keccak256(pubSeed | epoch)` as its public seed. The paper's parameter `P` is sampled at random and
+   handed to the adversary only after the first stage of the SM-TCR game; a derived seed is known in
+   advance. Targets in those games are hashes of secret values, so knowing the seed early gives nothing
+   to precompute against, but this is an argument, not a citation. The secret seed is re-derived per
+   epoch as well, because leaf indices repeat across epochs.
+
+## 4. What reuse of a leaf costs
+
+A leaf that signs two different messages is outside every security statement above. How fast it fails
+was measured rather than assumed (`cargo test --release -- --nocapture reuse_erosion`, profile `l1`): of
+about a thousand random codewords with the target sum, none could be opened from 2 or 4 signatures by
+one leaf, 3% from 8, and a third from 16. `reusing_a_leaf_lets_anyone_forge` then builds a real forgery
+of a chosen message from 16 signatures in about 64,000 hashes. So reuse does not break the scheme at
+once, the way a missing checksum would, but each extra signature moves it there; an attacker willing
+to grind can already exploit fractions far below one in a thousand. The rule stays: never twice.
+
+## 5. What was checked mechanically
 
 * `tools/ref_verify.py`: a second verifier written from `SPEC.md` alone, with its own Keccak-256, agrees
-  with the Rust reference on every vector, valid and invalid.
+  with the Rust reference on every vector, valid and invalid, and on 2,000 random signatures of which
+  two thirds were damaged in one of seven ways (`ref_verify.py fuzz`), under every profile.
+* The Solidity verifier agrees with the Rust reference on 150 cases of the same generator.
 * The Solidity verifier agrees with the Rust reference on the same vectors, rejects every single-bit
   flip of a valid signature, and rejects random input under fuzzing.
 * The straight-line Yul verifier is exercised under all three parameter sets.
@@ -146,7 +165,7 @@ These are the points where the claims above are an argument of mine rather than 
   randomizer on re-sign) have unit tests.
 * Static analysis of the contracts: `audits/`.
 
-## 5. What was not checked
+## 6. What was not checked
 
 * The composition argument of deviation 1 and the effect of deviation 2 on the SM-rTCR bound.
 * Side channels and fault attacks on the signer. The wallet keeps its secret seed in a plain file.

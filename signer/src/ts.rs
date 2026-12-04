@@ -25,6 +25,23 @@ pub type V = [u8; N];
 pub type Seed = [u8; SEED_LEN];
 pub type Rho = [u8; RHO_LEN];
 
+/// Keys of epoch `epoch`. A public seed is sized for 2^LOG_LIFETIME one-time keys; when they are used
+/// up the account moves to the next epoch, whose public seed is a hash of the first one and the epoch
+/// number. The secret seed is re-derived too: leaf indices start again at 0 in every epoch, and two
+/// epochs must not share the secret start of a chain.
+pub fn epoch_keys(sk: &H, ps: &Seed, epoch: u32) -> (H, Seed) {
+    if epoch == 0 {
+        return (*sk, *ps);
+    }
+    let e = be32(epoch);
+    (keccak(&[sk, b"ts-epoch", &e]), keccak(&[ps, &e])[..SEED_LEN].try_into().unwrap())
+}
+/// Where transaction number `nonce` lives for trees of height `h`: (epoch, tree index inside the epoch).
+pub fn locate(nonce: u64, h: u32) -> (u32, u32) {
+    let shift = LOG_LIFETIME - h;
+    ((nonce >> shift) as u32, (nonce & ((1u64 << shift) - 1)) as u32)
+}
+
 fn trunc(h: H) -> V {
     h[..N].try_into().unwrap()
 }
@@ -167,4 +184,109 @@ pub fn verify(ps: &Seed, h: u32, root: &V, msg: &H, sig: &[u8]) -> bool {
         idx >>= 1;
     }
     &n == root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(sig: &[u8], k: usize) -> V {
+        sig[CHAINS_OFF + N * k..CHAINS_OFF + N * (k + 1)].try_into().unwrap()
+    }
+    fn rho_of(sig: &[u8]) -> Rho {
+        sig[4..CHAINS_OFF].try_into().unwrap()
+    }
+
+    /// One signature gives a forger nothing: a digit string that is at least as large everywhere and
+    /// has the same sum is the same string.
+    #[test]
+    fn one_signature_cannot_be_extended() {
+        let (sk, ps, leaf, msg) = ([1u8; 32], [2u8; SEED_LEN], 0u32, [3u8; 32]);
+        let sig = sign(&sk, &ps, 1, leaf, &msg);
+        let d = digits(&ps, leaf, &rho_of(&sig), &msg);
+        let mut hits = 0;
+        for c in 0..2_000_000u32 {
+            let rho: Rho = keccak(&[b"forger", &be32(c)])[..RHO_LEN].try_into().unwrap();
+            let x = digits(&ps, leaf, &rho, &[9u8; 32]);
+            if digit_sum(&x) == TARGET {
+                hits += 1;
+                assert!(!x.iter().zip(d.iter()).all(|(a, b)| a >= b), "a different codeword dominated the signed one");
+            }
+        }
+        assert!(hits > 100, "the search did not reach the target sum often enough to mean anything");
+    }
+
+    /// Fraction of target-sum codewords a forger can open after `k` signatures by one leaf, estimated on
+    /// `samples` random codewords: those whose every digit is at or above the lowest digit revealed.
+    fn forgeable_fraction(k: usize, samples: u32) -> (u32, u32) {
+        let (sk, ps, leaf) = ([1u8; 32], [2u8; SEED_LEN], 1u32);
+        let mut low = [WMAX as u8; CHAINS];
+        for j in 0..k {
+            let m = [50 + j as u8; 32];
+            let (rho, _) = find_rho(&sk, &ps, leaf, &m, 0);
+            for (l, d) in low.iter_mut().zip(digits(&ps, leaf, &rho, &m)) {
+                *l = (*l).min(d);
+            }
+        }
+        let (mut on_target, mut open) = (0, 0);
+        for c in 0..samples {
+            let rho: Rho = keccak(&[b"forger", &be32(c)])[..RHO_LEN].try_into().unwrap();
+            let x = digits(&ps, leaf, &rho, &[9u8; 32]);
+            if digit_sum(&x) == TARGET {
+                on_target += 1;
+                open += x.iter().zip(low.iter()).all(|(a, b)| a >= b) as u32;
+            }
+        }
+        (open, on_target)
+    }
+
+    /// Not an assertion about security, a measurement: how fast reuse of one leaf erodes it.
+    /// Run with `cargo test --release -- --nocapture reuse_erosion`.
+    #[test]
+    fn reuse_erosion() {
+        for k in [2usize, 4, 8, 16] {
+            let (open, on_target) = forgeable_fraction(k, 4_000_000);
+            println!("{k:2} signatures by one leaf: {open} of {on_target} codewords with the target sum can be opened");
+        }
+    }
+
+    /// Why a leaf must never sign twice. Several signatures by one leaf reveal each chain at the lowest
+    /// digit among them, and a forger only needs a message whose digits are all at or above those lows.
+    /// With sixteen signatures a forgery of a chosen message is found within seconds, from public data.
+    #[test]
+    fn reusing_a_leaf_lets_anyone_forge() {
+        let (sk, ps, h, leaf) = ([1u8; 32], [2u8; SEED_LEN], 1u32, 1u32);
+        let root = root(&sk, &ps, h, 0);
+        let signed: Vec<H> = (0..16u8).map(|i| [10 + i; 32]).collect();
+        let sigs: Vec<Vec<u8>> = signed.iter().map(|m| sign(&sk, &ps, h, leaf, m)).collect();
+        let ds: Vec<[u8; CHAINS]> = sigs.iter().zip(&signed).map(|(s, m)| digits(&ps, leaf, &rho_of(s), m)).collect();
+
+        // what the forger knows: for each chain, the signature that reveals it lowest
+        let lowest: Vec<usize> = (0..CHAINS).map(|i| (0..ds.len()).min_by_key(|&j| ds[j][i]).unwrap()).collect();
+
+        let target: H = *b"pay everything to the attacker!!";
+        assert!(!signed.contains(&target));
+        let mut found = None;
+        for c in 0..50_000_000u32 {
+            let rho: Rho = keccak(&[b"forger", &be32(c)])[..RHO_LEN].try_into().unwrap();
+            let x = digits(&ps, leaf, &rho, &target);
+            if digit_sum(&x) == TARGET && (0..CHAINS).all(|i| x[i] >= ds[lowest[i]][i]) {
+                found = Some((rho, x, c));
+                break;
+            }
+        }
+        let (rho, x, tries) = found.expect("no forgeable codeword found");
+        println!("forged after {tries} tries");
+
+        // build the forgery from public data only: the signatures
+        let mut forged = be32(leaf).to_vec();
+        forged.extend_from_slice(&rho);
+        for i in 0..CHAINS {
+            let j = lowest[i];
+            let from = ds[j][i] as u32;
+            forged.extend_from_slice(&chain(&ps, leaf, i as u32, from, x[i] as u32 - from, el(&sigs[j], i)));
+        }
+        forged.extend_from_slice(&sigs[0][SIG_FIXED..]); // the authentication path is the same for the leaf
+        assert!(verify(&ps, h, &root, &target, &forged), "the forgery must verify");
+    }
 }

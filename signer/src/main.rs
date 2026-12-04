@@ -7,15 +7,21 @@
 //!   signer ts-root <skSeed> <pubSeed> <height> <tree>              print TS-XMSS root (N bytes) of tree k
 //!   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>       print TS-XMSS signature bytes (hex), see ts.rs
 //!   signer ts-vectors <out_dir>                                     write ts.json
+//!   signer ts-fuzz <count> <seed>                                   random valid and damaged signatures with the reference verdict, JSON
+//!   signer ts-fuzz-case <seed> <i>                                  case i of that sequence, abi-encoded for a Solidity test
+//!   signer ts-epoch <skSeed> <pubSeed> <epoch>                      print the secret and public seed of an epoch, abi-encoded
 //!
 //!   signer cost <height> [samples]                                  count the hashes the signer needs per transaction
 //!
 //! Stateful wallet (wallet.rs). These are the commands to use for anything that touches a chain:
 //!   signer wallet-new <file> hot <height>                           new hot wallet with fresh random seeds
 //!   signer wallet-new <file> recovery <height> <pubSeed>            new recovery wallet: own secret, shared public seed
+//!   signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce>
+//!   signer wallet-restore <file> recovery <height> <skSeed> <pubSeed> <chainRecoveryNext> [margin]
+//!                                                                   rebuild a wallet from its seeds; see wallet.rs
 //!   signer wallet-info <file>                                       print kind, pubSeed, height, transaction number
 //!   signer wallet-seed <file>                                       print the public seed (hex)
-//!   signer wallet-root <file> [tree]                                root of hot tree `tree` (or of the recovery tree)
+//!   signer wallet-root <file> [nonce]                               root of the hot tree of transaction `nonce` (or of the recovery tree)
 //!   signer wallet-sign <file> <chainNonce> <msg32>                  sign; the file is updated before the signature is printed
 mod ts;
 mod ts_params;
@@ -296,6 +302,40 @@ fn vectors(out: &str) {
     eprintln!("wrote {out}/wots.json ({} vectors) and {out}/xmss.json ({} vectors), root {}", wv.len(), xv.len(), hx(&root));
 }
 
+/// One case of the differential test: a signature, valid or damaged in one of several ways, together
+/// with what the reference verifier says about it. Deterministic in (seed, i).
+struct FuzzCase { ps: ts::Seed, height: u32, root: ts::V, msg: H, sig: Vec<u8>, valid: bool }
+
+fn fuzz_case(seed: u32, i: u32) -> FuzzCase {
+    let r = |tag: &str| keccak(&[b"fuzz", &be32(seed), &be32(i), tag.as_bytes()]);
+    let pick = |tag: &str, n: u32| u32::from_be_bytes(r(tag)[..4].try_into().unwrap()) % n;
+    let sk = r("sk");
+    let mut ps: ts::Seed = r("ps")[..ts::SEED_LEN].try_into().unwrap();
+    let height = pick("h", 5);
+    let tree = pick("tree", 1000);
+    let leaf = (tree << height) + pick("leaf", 1 << height);
+    let mut msg = r("msg");
+    let mut root = ts::root(&sk, &ps, height, tree);
+    let mut sig = ts::sign(&sk, &ps, height, leaf, &msg);
+    let at = pick("pos", sig.len() as u32) as usize;
+    let bit = 1u8 << pick("bit", 8);
+    match pick("kind", 10) {
+        0..=2 => {}                                                  // untouched
+        3 => sig[at] ^= bit,                                          // one bit anywhere in the signature
+        4 => msg[at % 32] ^= bit,                                     // another message
+        5 => root[at % ts::N] ^= bit,                                 // another root
+        6 => ps[at % ts::SEED_LEN] ^= bit,                            // another public seed
+        7 => sig.truncate(sig.len() - 1 - at % ts::N),                // too short
+        8 => sig.extend_from_slice(&r("tail")[..1 + at % ts::N]),     // too long
+        _ => {                                                        // right signature, a sibling leaf's index
+            let other = (tree << height) + (leaf + 1) % (1 << height).max(2);
+            sig[..4].copy_from_slice(&be32(other));
+        }
+    }
+    let valid = ts::verify(&ps, height, &root, &msg, &sig);
+    FuzzCase { ps, height, root, msg, sig, valid }
+}
+
 fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
     use std::path::Path;
     let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| "missing argument".to_string());
@@ -316,6 +356,18 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
             w.save(path)?;
             print!("{}", hx(&w.seed()?));
         }
+        "wallet-restore" => {
+            if path.exists() {
+                return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
+            }
+            let kind = arg(3)?;
+            let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
+            let chain: u64 = arg(7)?.parse().map_err(|_| "bad chain value")?;
+            let margin: u32 = a.get(8).map(|s| s.parse().map_err(|_| "bad margin")).transpose()?.unwrap_or(1);
+            let w = wallet::Wallet::restore(kind, height, parse32(arg(5)?), parse_seed(arg(6)?), chain, margin)?;
+            w.save(path)?;
+            println!("restored; {} leaves are treated as spent", w.signed.len());
+        }
         "wallet-info" => {
             let w = wallet::Wallet::load(path)?;
             println!("kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}", w.kind, w.profile, w.pub_seed, w.height, w.nonce, w.signed.len());
@@ -325,8 +377,8 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
         }
         "wallet-root" => {
             let w = wallet::Wallet::load(path)?;
-            let tree: u32 = a.get(3).map(|s| s.parse().map_err(|_| "bad tree")).transpose()?.unwrap_or(0);
-            print!("{}", hx(&w.root(tree)?));
+            let nonce: u64 = a.get(3).map(|s| s.parse().map_err(|_| "bad transaction number")).transpose()?.unwrap_or(0);
+            print!("{}", hx(&w.root(nonce)?));
         }
         "wallet-sign" => {
             let mut w = wallet::Wallet::load(path)?;
@@ -376,6 +428,43 @@ fn main() {
             println!("per transaction, current tree cached from the previous transaction:       {} hashes", tree + grind + rest - tree);
         }
         Some("ts-vectors") => ts_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
+        Some("ts-fuzz") => {
+            let (n, seed) = (a[2].parse::<u32>().unwrap(), a[3].parse::<u32>().unwrap());
+            for i in 0..n {
+                let c = fuzz_case(seed, i);
+                println!(
+                    "{{\"pubSeed\":\"{}\",\"height\":{},\"root\":\"{}\",\"msg\":\"{}\",\"sigBytes\":\"{}\",\"valid\":{}}}",
+                    hx(&c.ps), c.height, hx(&c.root), hx(&c.msg), hx(&c.sig), c.valid
+                );
+            }
+        }
+        Some("ts-fuzz-case") => {
+            // abi.encode(bytes32 pubSeed, uint256 height, bytes32 root, bytes32 msg, bool valid, bytes sig)
+            let c = fuzz_case(a[2].parse::<u32>().unwrap(), a[3].parse::<u32>().unwrap());
+            let word = |b: &[u8], left: bool| {
+                let mut w = [0u8; 32];
+                if left { w[..b.len()].copy_from_slice(b) } else { w[32 - b.len()..].copy_from_slice(b) }
+                hex::encode(w)
+            };
+            let mut out = String::from("0x");
+            out += &word(&c.ps, true);
+            out += &word(&be32(c.height), false);
+            out += &word(&c.root, true);
+            out += &word(&c.msg, true);
+            out += &word(&[c.valid as u8], false);
+            out += &word(&be32(6 * 32), false);
+            out += &word(&be32(c.sig.len() as u32), false);
+            out += &hex::encode(&c.sig);
+            out += &"00".repeat((32 - c.sig.len() % 32) % 32);
+            print!("{out}");
+        }
+        Some("ts-epoch") => {
+            let (sk, ps, e) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap());
+            let (sk_e, ps_e) = ts::epoch_keys(&sk, &ps, e);
+            let mut word = [0u8; 32];
+            word[..ts::SEED_LEN].copy_from_slice(&ps_e);
+            print!("0x{}{}", hex::encode(sk_e), hex::encode(word));
+        }
         Some("ts-root") => {
             let (sk, ps, h, tree) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap());
             print!("{}", hx(&ts::root(&sk, &ps, h, tree)));

@@ -1,6 +1,7 @@
 """Second, independent implementation of TS-XMSS verification, written from docs/SPEC.md only.
 
-    python tools/ref_verify.py
+    python tools/ref_verify.py                 the committed vectors
+    python tools/ref_verify.py fuzz 2000 7     2000 random valid and damaged signatures from the signer
 
 It shares no code with the Rust signer or the Solidity verifier, including the hash: Keccak-256 is
 implemented here from the Keccak specification. It reads the sizes of the current parameter set from
@@ -98,7 +99,30 @@ def verify(seed, height, root, msg, sig):
     return node == root
 
 
+def fuzz(count, seed):
+    """Compare verdicts with the Rust reference on `count` random valid and damaged signatures."""
+    import subprocess
+    import os
+    exe = os.path.join("signer", "target", "release", "signer")
+    if not os.path.exists(exe) and os.path.exists(exe + ".exe"):
+        exe += ".exe"
+    out = subprocess.run([exe, "ts-fuzz", str(count), str(seed)], capture_output=True, text=True, check=True).stdout
+    unhex = lambda s: bytes.fromhex(s[2:])
+    bad = accepted = 0
+    for line in out.splitlines():
+        v = json.loads(line)
+        got = verify(unhex(v["pubSeed"]), v["height"], unhex(v["root"]), unhex(v["msg"]), unhex(v["sigBytes"]))
+        accepted += got
+        if got != v["valid"]:
+            bad += 1
+            print("MISMATCH", line[:200])
+    print(f"fuzz: {count} cases (seed {seed}), {accepted} valid, {count - accepted} rejected, {bad} disagreements")
+    return bad
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "fuzz":
+        sys.exit(1 if fuzz(int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 1) else 0)
     vectors = json.load(open("test/vectors/ts.json", encoding="utf-8"))
     unhex = lambda s: bytes.fromhex(s[2:])
     bad = 0

@@ -97,6 +97,27 @@ contract TSXMSSTest is Test {
         assertFalse(ok);
     }
 
+    /// Differential test against the Rust reference: random valid signatures and signatures damaged in
+    /// one of several ways (see fuzz_case in the signer). The Solidity verdict must equal the reference's.
+    function test_differential_against_reference() public {
+        uint256 accepted;
+        for (uint256 i = 0; i < 150; i++) {
+            string[] memory a = new string[](4);
+            a[0] = "signer/target/release/signer";
+            a[1] = "ts-fuzz-case";
+            a[2] = "20261203";
+            a[3] = vm.toString(i);
+            (bytes32 ps, uint256 height, bytes32 root, bytes32 msgHash, bool valid, bytes memory sig) =
+                abi.decode(vm.ffi(a), (bytes32, uint256, bytes32, bytes32, bool, bytes));
+            (bool ok,) = h.verify(ps, height, root, msgHash, sig);
+            assertEq(ok, valid, vm.toString(i));
+            if (ok) accepted++;
+        }
+        // the generator leaves about a third of the cases untouched
+        assertGt(accepted, 20);
+        assertLt(accepted, 100);
+    }
+
     /// Gas must not depend on the message: the verifier always walks 166 chain steps.
     function test_gas_is_constant() public {
         uint256 first;

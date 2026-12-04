@@ -6,7 +6,9 @@ stateful wallet of the Rust signer. The broadcaster acts as its own bundler and 
 
 ## Live on Sepolia
 
-Current parameter set (`l1`, 24-byte randomizer), through the factory, 2026-12-03:
+Parameter set `l1` with a 24-byte randomizer, through the factory, 2026-12-03. These contracts are from
+commit `bb7121c`, before epochs were added; the signature format is the same, and they behave like the
+current code until an account's 262,144th transaction.
 
 | | Address or transaction | Gas |
 |---|---|---|
@@ -18,7 +20,7 @@ Current parameter set (`l1`, 24-byte randomizer), through the factory, 2026-12-0
 
 The account's code is 131 bytes and it answers `pubSeed()` and `entryPoint()` from that code. After each
 operation its root equalled the root the wallet computes for the next tree. Local tests under the Amsterdam
-profile predicted 536,207 for creation and 139,936 for a steady-state operation through a clone.
+profile predicted 536,207 for creation and 140,176 for a steady-state operation through a clone.
 
 The factory deployment needs an explicit gas limit: it uses 14.5 million gas, the limit per transaction is
 16,777,216, and `forge script` would estimate it with the old rules.
@@ -40,6 +42,16 @@ Account, deployed as a full contract: `0x4381aa64C33df62B11ADAc71367a945B698b7F4
 This account was made with an earlier parameter set (16-byte randomizer, signatures 8 bytes shorter;
 commit `ad4e9b0`). The randomizer is 24 bytes since, see `docs/SECURITY.md`, so the current signer does not
 produce signatures this account accepts, and it refuses the old wallet files by their profile name.
+
+## If a wallet file is lost
+
+    signer wallet-restore wallets/hot.json hot 2 <skSeed> <pubSeed> <account nonce on chain>
+    signer wallet-restore wallets/recovery.json recovery 3 <skSeed> <pubSeed> <recoveryNext on chain> [margin]
+
+The seeds say which keys exist, not which of them have signed. A restored hot wallet treats every key of
+the current tree as used and refuses to sign until the account's nonce moves, which normally takes one
+`recover` signed by the recovery wallet. A restored recovery wallet starts above the account's
+`recoveryNext` plus a margin (default 1) for signatures that were made but never landed.
 
 After each operation the root stored in the account equalled the root the wallet computes for the next
 tree, and the account paid for its own gas from its balance.

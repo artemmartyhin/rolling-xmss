@@ -84,6 +84,23 @@ verifier does not loop over them: the remaining step count of a chain, at most 1
 bits, and each bit runs a straight-line block of 8, 4, 2 or 1 steps. That removes a comparison and two
 jumps per step and is where about a tenth of the verification gas went.
 
+## Epochs
+
+A public seed is sized for `2^LOG_LIFETIME` one-time keys (see `docs/SECURITY.md`). An account that
+signs one tree of `2^h` leaves per transaction therefore groups its transactions into epochs of
+`2^(LOG_LIFETIME - h)` transactions:
+
+    epoch = nonce >> (LOG_LIFETIME - h)
+    tree  = nonce mod 2^(LOG_LIFETIME - h)          tree index inside the epoch, leaves tree << h ...
+
+    pubSeed_0 = the account's seed                  skSeed_0 = the signer's secret seed
+    pubSeed_e = keccak256(pubSeed_0 | be32(e))[0..SEED_LEN]
+    skSeed_e  = keccak256(skSeed_0 | "ts-epoch" | be32(e))            for e >= 1
+
+Everything above is then computed with the seeds of the epoch. The secret seed changes too: leaf indices
+start again from zero in every epoch, and two epochs must not share the secret start of a chain. The
+recovery tree belongs to epoch 0.
+
 ## What the scheme does not do
 
 It verifies one signature. Making sure a leaf never signs two different messages is the job of the

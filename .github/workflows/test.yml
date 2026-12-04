@@ -31,4 +31,6 @@ jobs:
         run: forge test -vv
 
       - name: Independent verifier, written from the specification, against the signer's vectors
-        run: python3 tools/ref_verify.py
+        run: |
+          python3 tools/ref_verify.py
+          python3 tools/ref_verify.py fuzz 300 7

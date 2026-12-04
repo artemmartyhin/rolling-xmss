@@ -15,6 +15,8 @@ cryptographer. Do not put funds behind it.**
   the root of tree `n + 1`, which becomes the owner key when the transaction lands. A tree has 4 leaves.
   They are the budget for replacing a pending transaction with a different one without reusing a
   one-time key.
+* A public seed is sized for 2^20 one-time keys. The account groups its transactions into epochs of that
+  many keys and derives a fresh seed for each epoch, so it never runs out and no seed is overused.
 * The chain is the signer's state: the account stores one slot, root and nonce. The nonce is the tree
   index, so there is no leaf bitmap and no rotation transaction, and the signer never builds a big tree.
 * A cold recovery tree installs a new root if a tree gets stuck or the hot signer loses its state. Its keys
@@ -26,15 +28,15 @@ Whole transaction (21,000 base and calldata included, empty inner call), `Rollin
 
 | Profile | Hash bytes | Signature | Gas |
 |---|---|---|---|
-| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,077 |
-| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,309 |
-| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,110 |
+| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,318 |
+| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,550 |
+| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,351 |
 
 The two profiles rest on different assumptions about the hash, not on different known attacks. What each
 one gives, term by term, is in [docs/SECURITY.md](docs/SECURITY.md); `python tools/security_bounds.py l1`
 prints it.
 
-Several calls can share one signature: `executeBatch` with two calls costs 75,161 gas, against 134,154
+Several calls can share one signature: `executeBatch` with two calls costs 75,402 gas, against 134,636
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
@@ -42,9 +44,9 @@ number of expected tries; a higher target means fewer chain steps on chain:
 
 | Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
 |---|---|---|
-| 2^12 (default) | 166 | 67,077 |
-| 2^16 | 145 | 65,349 |
-| 2^20 (about one second per signature on a laptop) | 128 | 63,909 |
+| 2^12 (default) | 166 | 67,318 |
+| 2^16 | 145 | 65,590 |
+| 2^20 (about one second per signature on a laptop) | 128 | 64,150 |
 
 ePrint 2025/1332 chooses its target sums the same way. More tries need a slightly longer randomizer, which
 the generator accounts for.
@@ -53,14 +55,14 @@ Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `
 
 | What | Gas |
 |---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,518 |
-| `handleOps` with one user operation, empty inner call, steady state | 112,991 |
-| `handleOps`, first operation of an account, inner call writing storage | 192,244 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,759 |
+| `handleOps` with one user operation, empty inner call, steady state | 113,232 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,485 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 |
 
-The post-quantum signature adds about 34,000 gas to a user operation, 43% over the leanest ECDSA account
+The post-quantum signature adds about 34,000 gas to a user operation, 44% over the leanest ECDSA account
 that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). Under Amsterdam
-rules the two cost 135,591 and 93,357.
+rules the two cost 135,832 and 93,357.
 
 On the live Sepolia network (2026-12-03) the factory is at `0xda576f1af4b24fe68be0639897d1ae52a7f31b3c` and
 an account made by it at `0xfAb6ef8029F96963edD7982d7511C583727EA489`. Creating the account cost 535,167
@@ -75,13 +77,13 @@ parameters from their own code:
 | | Old rules | Amsterdam rules |
 |---|---|---|
 | Create an account through the factory | 114,527 | 536,207 |
-| `execute` through a clone (direct account: 67,077 / 69,577) | 70,188 | 73,188 |
-| `handleOps` through a clone, steady state | 116,636 | 139,936 |
+| `execute` through a clone (direct account: 67,318 / 69,818) | 70,428 | 73,428 |
+| `handleOps` through a clone, steady state | 116,876 | 140,176 |
 
 A clone pays about 3,100 gas per transaction for the delegate call. Its address is known before it exists.
 
 Under the gas rules of the Amsterdam upgrade (`FOUNDRY_PROFILE=amsterdam forge test`, the rules the live
-Sepolia network applies) a direct `execute` costs 69,577 and a steady-state `handleOps` 135,591. The
+Sepolia network applies) a direct `execute` costs 69,818 and a steady-state `handleOps` 135,832. The
 account writes one existing storage slot per transaction and creates no state, so the upgrade's higher
 price for state creation barely touches it.
 
@@ -143,6 +145,7 @@ Switching the parameter set:
     forge fmt --check src/libraries src/accounts src/factory src/interfaces test/unit test/integration test/utils bench/test script
     forge lint src/accounts src/libraries src/interfaces src/factory
     python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
+    python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
     python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
 
 Static analysis reports and the reasoning for every accepted finding are in [audits/](audits/README.md).
@@ -165,5 +168,6 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   candidates from one PRF output does not weaken the bound. Under the proof of ePrint 2025/055 as written,
   the `l1` profile gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under the
   multi-target assumption that SLH-DSA also relies on.
-* One public seed is good for 2^20 one-time keys, about 262,000 transactions with 4-leaf trees. The
-  account refuses signatures past that, and there is no way yet to move an account to a new seed.
+* A lost wallet file can be rebuilt from the seeds (`signer wallet-restore`), but the rebuilt wallet has
+  to assume that every key of the current tree was used, so it cannot sign until the chain moves on,
+  which normally means one use of the recovery wallet.

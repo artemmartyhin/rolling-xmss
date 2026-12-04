@@ -225,24 +225,38 @@ contract RollingAccountTest is SignerTest {
         acct.recover(r1, forged);
     }
 
-    /// The parameter set is sized for a fixed number of one-time keys under one seed. Past it, a
-    /// signature is refused even though it is cryptographically valid for the stored root.
-    function test_lifetime_of_the_seed_is_enforced() public {
-        uint256 lastTree = (TS_MAX_LEAF >> H) - 1;
+    /// A seed is sized for 2^TS_LOG_LIFETIME one-time keys. When they are used up the account moves to
+    /// the next epoch by itself: a new seed derived from the first one, tree indices from zero again.
+    function test_epoch_rollover() public {
+        uint256 treesPerEpoch = TS_MAX_LEAF >> H;
+        uint256 last = treesPerEpoch - 1; // last transaction number of epoch 0
+        (bytes32 sk1, bytes memory seed1) = _epochKeys(1);
         bytes memory data = abi.encodeCall(Target.set, (1));
 
-        // jump to the last tree inside the lifetime: it still works
-        vm.store(address(acct), bytes32(0), bytes32(uint256(_root(lastTree)) | lastTree));
-        bytes32 next = _root(lastTree + 1);
-        bytes memory sig = _sign(uint32(lastTree << H), acct.digest(address(target), 0, data, next));
+        // last transaction of epoch 0: signed with the epoch 0 keys, installs tree 0 of epoch 1
+        vm.store(address(acct), bytes32(0), bytes32(uint256(_root(last)) | last));
+        bytes32 next = bytes32(_signerWith(sk1, "ts-root", seed1, H, 0, 0, false));
+        bytes memory sig = _sign(uint32(last << H), acct.digest(address(target), 0, data, next));
         (bool success,) = acct.execute(address(target), 0, data, next, sig);
         assertTrue(success);
+        (bytes32 root, uint64 nonce,) = acct.state();
+        assertEq(root, next);
+        assertEq(nonce, treesPerEpoch);
 
-        // the next tree is the first one past the lifetime
-        bytes32 after_ = _root(lastTree + 2);
-        sig = _sign(uint32((lastTree + 1) << H), acct.digest(address(target), 0, data, after_));
+        // first transaction of epoch 1: the epoch 0 keys no longer sign, even at the leaf index that matches
+        bytes32 next2 = bytes32(_signerWith(sk1, "ts-root", seed1, H, 1, 0, false));
+        bytes32 d = acct.digest(address(target), 0, data, next2);
+        bytes memory stale = _sign(0, d);
         vm.expectRevert(RollingAccount.BadSignature.selector);
-        acct.execute(address(target), 0, data, after_, sig);
+        acct.execute(address(target), 0, data, next2, stale);
+
+        // the epoch 1 keys do, starting again from leaf 0
+        sig = _signerWith(sk1, "ts-sign", seed1, H, 0, d, true);
+        (success,) = acct.execute(address(target), 0, data, next2, sig);
+        assertTrue(success);
+        (root, nonce,) = acct.state();
+        assertEq(root, next2);
+        assertEq(nonce, treesPerEpoch + 1);
     }
 
     function test_constructor_rejects_bad_heights() public {

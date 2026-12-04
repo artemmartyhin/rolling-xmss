@@ -73,6 +73,22 @@ abstract contract SignerTest is Test {
         return _signerWith(sk, "ts-sign", _seed(), h, leaf, msgHash, true);
     }
 
+    /// @dev Secret seed and public seed (SEED_LEN bytes) of epoch `epoch` of the hot keys.
+    function _epochKeys(uint256 epoch) internal returns (bytes32 sk, bytes memory seed) {
+        string[] memory a = new string[](5);
+        a[0] = SIGNER;
+        a[1] = "ts-epoch";
+        a[2] = vm.toString(SK);
+        a[3] = vm.toString(_seed());
+        a[4] = vm.toString(epoch);
+        bytes32 word;
+        (sk, word) = abi.decode(vm.ffi(a), (bytes32, bytes32));
+        seed = new bytes(TSXMSS.SEED_LEN);
+        for (uint256 i = 0; i < seed.length; i++) {
+            seed[i] = word[i];
+        }
+    }
+
     /// @dev Gas of the last top-level call as a whole transaction (21000 base and calldata included;
     ///      forge isolates top-level calls). Second word of vm.lastCallGas(), decoded by hand.
     function _lastTxGas() internal view returns (uint256 used) {
