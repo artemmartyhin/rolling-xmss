@@ -183,7 +183,7 @@ to grind can already exploit fractions far below one in a thousand. The rule sta
   two thirds were damaged in one of seven ways (`ref_verify.py fuzz`), under every profile.
 * The Solidity verifier agrees with the Rust reference on 150 cases of the same generator.
 * The FORS verifiers in Solidity and Python agree with the Rust reference on its vectors; the Solidity one
-  rejects every single-bit flip of a valid 3,352-byte signature.
+  rejects every single-bit flip of a valid signature.
 * The Solidity verifier agrees with the Rust reference on the same vectors, rejects every single-bit
   flip of a valid signature, and rejects random input under fuzzing.
 * The straight-line Yul verifier is exercised under all three parameter sets.

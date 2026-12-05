@@ -1,16 +1,49 @@
 # Running the ERC-4337 account on a test network
 
-`script/Demo4337.s.sol` deploys a `RollingAccount4337`, funds it with 0.02 ETH and sends one user
+`script/Demo4337.s.sol` deploys a `RollingAccount4337`, funds it with 0.02 ETH (or `FUNDING` wei) and sends one user
 operation through the EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), signed by the
 stateful wallet of the Rust signer. The broadcaster acts as its own bundler and calls `handleOps` directly.
 
 ## Live on Sepolia
 
+Current code, default parameter set `ef` (26-byte hash values), through the factory, 2026-12-05.
+
+| | Address or transaction | Gas |
+|---|---|---|
+| Factory | `0xfb650ea886f71cc9472019daae317d2910193e1c` | 14,194,136 to deploy, once for everybody (`0x45017ad9855d8ba37e8c7127d774c987dd6a37b739e05f0a60e281416f1f3036`) |
+| Implementation behind the clones | `0x5BbD02433D5220d6Cbb2B20E4C4A3Ff891D1F547` | included above |
+| Account, a 130-byte clone | `0x44e1c502388dfB35c35BC565F49da12855277560` | 531,462 to create (`0x4b47d0d32ec4db31068474ac0a4e7024f2802a7a382583f3d6228d090f7dba7d`) |
+| First user operation | `0x9a362d023810158468019ab8782068b5616704d529ac775ba8b09c0e247b968a` | 350,266 |
+| Second user operation | `0x03265a4fcd0fb01cfa1be1d13d97d22e46d6258a90fd720ec4412934e386cda1` | 154,450 |
+| Direct `execute`, 990-byte signature | `0x2943a74dfe4308069d70b2a839c7552c3d3be074918ed4c5c6fe28ab715eb5b7` | 93,080 |
+| `recover` with the stateless key, 5,432-byte signature | `0x6d9a224d24aa01a0b61c11c9470b8f1ecbc9af615b0fb6233815a4f283336a71` | 369,560 |
+
+Every path of the account has now run on a live network: creation, user operations through the
+EntryPoint, a direct call and a recovery. After each step the root in the account equalled the root the
+wallet computes for the next tree. The local tests under the Amsterdam profile gave 531,566 for creation,
+and exactly 93,080 and 369,560 for the direct call and the recovery.
+
+### The calldata floor, measured
+
+Three plain transactions from the deployer to itself, same day:
+
+| Calldata | Gas | Transaction |
+|---|---|---|
+| none | 12,000 | `0x70a045ecf1030585fafe23721144efc5374dd1b75d1dca329b352b1edd101197` |
+| 1,000 zero bytes | 76,000 | `0xad879ccadf0045786aa702bc3ff6ffe594ef86f46aba61f34969be8bfbf630a1` |
+| 1,000 bytes of `0x11` | 76,000 | `0x384343fb48a5155f39af7dadb729006250ce67bbed47004a21a5154f35c22a5e` |
+
+So a transaction pays at least 64 gas per byte of calldata, zero or not. The direct `execute` above has
+1,220 bytes of calldata and costs 15,000 + 64 x 1,220: it is priced by its bytes alone. The same holds for
+the recovery (5,540 bytes). A user operation through the EntryPoint executes enough to stay above the floor.
+
+## Earlier runs
+
 Parameter set `l1` with a 24-byte randomizer, through the factory, 2026-12-03. These contracts are from
 commit `bb7121c`. Two things changed after it: epochs (no difference until an account's 262,144th
 transaction) and the recovery key, which was a second one-time tree with a counter then and is a stateless
-FORS key now. The current signer still signs everyday transactions for this account, but its recovery
-wallet is of the new kind and does not match the recovery root this account was created with.
+FORS key now. A signer built for the `l1` parameter set still signs everyday transactions for this account, but
+its recovery wallet is of the new kind and does not match the recovery root this account was created with.
 
 | | Address or transaction | Gas |
 |---|---|---|
@@ -27,7 +60,7 @@ profile predicted 536,207 for creation and 140,176 for a steady-state operation 
 The factory deployment needs an explicit gas limit: it uses 14.5 million gas, the limit per transaction is
 16,777,216, and `forge script` would estimate it with the old rules.
 
-    cast send --rpc-url <rpc> --account sepolia-deployer --gas-limit 16500000       --create $(forge inspect src/factory/RollingAccountFactory.sol:RollingAccountFactory bytecode)
+    cast send --rpc-url <rpc> --account sepolia-deployer --gas-limit 16500000 --create $(forge inspect src/factory/RollingAccountFactory.sol:RollingAccountFactory bytecode)
 
 After that, `FACTORY=<address>` in the environment of the script below makes the account a clone.
 

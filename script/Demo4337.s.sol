@@ -23,13 +23,14 @@ interface IEntryPoint {
 ///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery <pubSeed>`
 ///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 130-byte clone
 ///                         made by it instead of a full contract.
+///        FUNDING          optional: wei sent to a new account, default 0.02 ether. It must cover the
+///                         prefund of the operation: the three gas limits below times the maximum fee.
 ///        ACCOUNT          optional: an account deployed by an earlier run. Skips deployment and funding and
 ///                         only sends a user operation, signed for the account's current transaction number.
 contract Demo4337 is Script {
     IEntryPoint internal constant EP = IEntryPoint(0x0000000071727De22E5E9d8BAf0edAc6f37da032);
     string internal constant SIGNER = "signer/target/release/signer";
     uint256 internal constant HEIGHT = 2;
-    uint256 internal constant FUNDING = 0.02 ether;
 
     // Gas limits of the user operation. They are generous on purpose: on networks that price state
     // creation high (Sepolia after its 2026 upgrade), the first operation of an account creates its
@@ -88,7 +89,7 @@ contract Demo4337 is Script {
                             .createAccount(pubSeed, root0, uint8(HEIGHT), recoveryKey, address(EP)))
                 );
             }
-            (bool funded,) = address(acct).call{value: FUNDING}("");
+            (bool funded,) = address(acct).call{value: vm.envOr("FUNDING", uint256(0.02 ether))}("");
             require(funded, "funding failed");
             vm.stopBroadcast();
         }
