@@ -19,6 +19,7 @@ fs_permissions = [
 remappings = [
     "forge-std/=../lib/forge-std/src/",
     "ours/=../src/",
+    "src/=../src/",
     "qvault/=vendor/qvault/contracts/",
     "quanta/=vendor/quanta/src/",
     "sphincs/=vendor/SPHINCS-/src/keccak/",

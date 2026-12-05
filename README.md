@@ -146,6 +146,7 @@ measured in one stand, is in [bench/](bench/README.md). This repository appears 
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |
 | `docs/SECURITY.md`, `tools/security_bounds.py` | the scheme against the papers it comes from, and the bound of ePrint 2025/055 evaluated for each profile |
+| `test/formal/`, `docs/FORMAL.md`, `tools/formal.py` | 13 properties of the account's logic, proved symbolically for every answer a signature verifier could give, and a mutation run that checks the properties notice 16 planted bugs |
 | `tools/ref_verify.py` | a second verifier written from the specification alone, with its own Keccak-256, run against the signer's vectors |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
@@ -172,6 +173,7 @@ Switching the parameter set:
 
     forge fmt --check src/libraries src/accounts src/factory src/interfaces test/unit test/integration test/utils bench/test script
     forge lint src/accounts src/libraries src/interfaces src/factory
+    python tools/formal.py            # symbolic checks of the account's logic (needs halmos)
     python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
     python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
     python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
@@ -191,6 +193,8 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. No EIP-8141 integration, no hardware signer.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.
+* The symbolic checks cover the account's logic for any verifier. The verifiers themselves, the Yul that
+  hashes, are tested and compared across three implementations, not proved.
 * The security analysis in [docs/SECURITY.md](docs/SECURITY.md) is the author's reading of the papers.
   Two steps in it are arguments rather than citations: that chaining many small trees under one seed
   loses nothing beyond what the hypertree argument loses, and that deriving consecutive randomizer

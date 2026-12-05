@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {TSFORS} from "../libraries/TSFORS.sol";
-import {TSXMSS} from "../libraries/TSXMSS.sol";
+// The two verifiers are imported by project path, not by relative path, so that the `formal` build
+// profile can put an oracle in their place and check this contract's logic for every answer (test/formal).
+import {TSFORS} from "src/libraries/TSFORS.sol";
+import {TSXMSS} from "src/libraries/TSXMSS.sol";
 import {IRollingKeyAccount} from "../interfaces/IRollingKeyAccount.sol";
 import {
     TS_FORS_SCHEME_ID,

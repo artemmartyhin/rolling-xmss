@@ -30,6 +30,14 @@ jobs:
       - name: Test
         run: forge test -vv
 
+      - name: Every state-changing function of the account is on the list the symbolic checks cover
+        run: python3 tools/check_entry_points.py
+
+      - name: Symbolic checks of the account's logic, for every answer a verifier could give
+        run: |
+          pipx install halmos
+          python3 tools/formal.py
+
       - name: Independent verifier, written from the specification, against the signer's vectors
         run: |
           python3 tools/ref_verify.py

@@ -144,6 +144,8 @@ An account that is also an ERC-4337 account:
 
 * MUST take the next key from the `signature` field of the user operation, as its first 32 bytes, and
   MUST verify the rest of the field over a digest of `userOpHash` and that next key;
+* satisfies rule 2 through `userOpHash`, which carries the chain id, the EntryPoint and the account, and
+  through rule 6, which ties the one-time key to the sequence number;
 * MUST roll in `validateUserOp`. Rule 4 then holds by construction: the EntryPoint does not revert
   validation when execution fails;
 * MUST return `SIG_VALIDATION_FAILED` and MUST NOT roll when the signature does not verify;
@@ -191,7 +193,8 @@ that is intended.
 `RollingAccountClone.sol` for cheap per-user instances. The key is the root of a Merkle tree of four
 target-sum Winternitz keys, the recovery key is FORS, both over keccak256. The wallet rules are
 implemented by the `wallet-*` commands of the signer in `signer/`, including the split of a tree's leaves
-between two devices. A live instance is described in
+between two devices. Rules 1 to 4 and 8 are checked symbolically for every answer a verifier could give
+(`docs/FORMAL.md`). A live instance is described in
 `docs/TESTNET.md`.
 
 Measured cost of following these rules, whole transactions with an empty inner call:

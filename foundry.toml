@@ -27,3 +27,18 @@ ignore = ["src/reference/**", "test/reference/**"]
 # FOUNDRY_PROFILE=amsterdam forge test
 [profile.amsterdam]
 evm_version = "amsterdam"
+
+# Symbolic checks of the account's logic (test/formal, run with halmos). In this profile the two signature
+# verifiers are replaced by oracles, so nothing but test/formal makes sense here.
+#   FOUNDRY_PROFILE=formal halmos --forge-build-out out-formal
+[profile.formal]
+test = "test/formal"
+script = "test/formal"
+out = "out-formal"
+cache_path = "cache-formal"
+ffi = false
+remappings = [
+    "src/libraries/TSXMSS.sol=test/formal/stubs/TSXMSS.sol",
+    "src/libraries/TSFORS.sol=test/formal/stubs/TSFORS.sol",
+    "forge-std/=lib/forge-std/src/",
+]
