@@ -19,6 +19,7 @@ interface IEntryPoint {
 ///      against the deployed EntryPoint; it does not exercise a bundler's validation rules.
 ///
 ///      Environment:
+///        SIGNER_PASSWORD  needed if the wallet files are sealed (or SIGNER_PASSWORD_FILE)
 ///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2`
 ///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery <pubSeed>`
 ///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 130-byte clone
@@ -58,13 +59,18 @@ contract Demo4337 is Script {
         return vm.ffi(a);
     }
 
-    function _sign(string memory file, uint256 chainNonce, bytes32 digest) internal returns (bytes memory) {
-        string[] memory a = new string[](5);
+    /// @dev The key in force goes to the wallet too: it refuses to sign for a key it does not derive.
+    function _sign(string memory file, uint256 chainNonce, bytes32 digest, bytes32 chainKey)
+        internal
+        returns (bytes memory)
+    {
+        string[] memory a = new string[](6);
         a[0] = SIGNER;
         a[1] = "wallet-sign";
         a[2] = file;
         a[3] = vm.toString(chainNonce);
         a[4] = vm.toString(digest);
+        a[5] = vm.toString(chainKey);
         return vm.ffi(a);
     }
 
@@ -96,7 +102,7 @@ contract Demo4337 is Script {
         console.log("account", address(acct));
 
         // One user operation: the account sends 1 wei to the broadcaster.
-        (, uint64 nonce) = acct.keyState();
+        (bytes32 keyInForce, uint64 nonce) = acct.keyState();
         PackedUserOperation[] memory ops = new PackedUserOperation[](1);
         ops[0].sender = address(acct);
         ops[0].nonce = EP.getNonce(address(acct), 0);
@@ -107,7 +113,7 @@ contract Demo4337 is Script {
 
         bytes32 nextRoot = bytes32(_signer3("wallet-root", hot, vm.toString(uint256(nonce) + 1)));
         bytes32 digest = acct.userOpDigest(EP.getUserOpHash(ops[0]), nextRoot);
-        ops[0].signature = abi.encodePacked(nextRoot, _sign(hot, nonce, digest));
+        ops[0].signature = abi.encodePacked(nextRoot, _sign(hot, nonce, digest, keyInForce));
         console.log("signature field bytes", ops[0].signature.length);
 
         vm.startBroadcast();

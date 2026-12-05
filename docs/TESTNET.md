@@ -131,8 +131,27 @@ Three things went wrong on the way and are worth knowing:
     SEED=$(./signer/target/release/signer wallet-new wallets/hot.json hot 2)
     ./signer/target/release/signer wallet-new wallets/recovery.json recovery $SEED
 
-`wallets/` is in `.gitignore`. The files hold secret seeds in the clear: this is a test tool. For anything
-you care about the recovery file belongs on a different machine from the hot one.
+`wallets/` is in `.gitignore`. Run from a terminal, `wallet-new` asks for a password and seals the secret
+seed with it (scrypt, ChaCha20-Poly1305); with `SIGNER_PASSWORD` or `SIGNER_PASSWORD_FILE` set it uses
+that; with neither it warns and leaves the seed in the clear, which is for tests. `wallet-seal <file>`
+seals an existing file. The recovery file belongs on a different machine from the hot one.
+
+What the wallet does to keep a one-time key from signing twice:
+
+* it writes its state, and flushes it, before a signature leaves the process;
+* it returns the stored signature for a message it has already signed;
+* its state carries an integrity code keyed by the secret, so a file edited by hand or damaged is refused;
+* a lock file keeps two signer processes from using one wallet at the same moment;
+* if the account is ahead of the wallet by more than its own signatures explain, it stops and says so.
+  That happens after a recovery, and it would also happen if a copy of the file signed elsewhere.
+  `wallet-adopt <file> <chainNonce>` continues after you have confirmed which it was;
+* given the key in force as a last argument, `wallet-sign` refuses unless it is the key the wallet
+  derives. The script below passes it.
+
+Two devices: `signer wallet-split wallets/hot.json wallets/second.json` gives the upper half of the leaves
+of every tree to the new file and keeps the lower half. With 4-leaf trees each device then has two
+different messages per transaction, and the two can sign at the same moment without ever choosing the
+same key. A plain copy of the file gives no such guarantee and must not be used to sign.
 
 The wallet writes its file before it prints a signature, so a crash can waste a one-time key but never
 reuse one. Do not copy a wallet file and sign from both copies.

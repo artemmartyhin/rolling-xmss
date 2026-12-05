@@ -134,8 +134,9 @@ differ per account, such as a public seed, are exposed by functions the scheme d
     signed for, the wallet MUST refuse: it is looking at another chain or another account.
 15. **Restored wallets assume the worst.** A wallet rebuilt from seeds MUST treat every one-time key of
     the current sequence number as used, and MUST obtain a new key by recovery before signing.
-16. **One signer.** A wallet MUST NOT sign from two copies of the same state. Wallets SHOULD make
-    copying the state file an explicit export that disables the original.
+16. **One signer per one-time key.** A wallet MUST NOT sign from two copies of the same state. A wallet
+    that supports several devices MUST give each device its own one-time keys of every sequence number,
+    so that no two devices can choose the same one.
 
 ### ERC-4337
 
@@ -189,7 +190,8 @@ that is intended.
 `src/accounts/RollingAccount.sol` in this repository, with `RollingAccount4337.sol` for ERC-4337 and
 `RollingAccountClone.sol` for cheap per-user instances. The key is the root of a Merkle tree of four
 target-sum Winternitz keys, the recovery key is FORS, both over keccak256. The wallet rules are
-implemented by the `wallet-*` commands of the signer in `signer/`. A live instance is described in
+implemented by the `wallet-*` commands of the signer in `signer/`, including the split of a tree's leaves
+between two devices. A live instance is described in
 `docs/TESTNET.md`.
 
 Measured cost of following these rules, whole transactions with an empty inner call:

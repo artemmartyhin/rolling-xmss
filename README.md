@@ -142,7 +142,7 @@ measured in one stand, is in [bench/](bench/README.md). This repository appears 
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
 | `src/accounts/TreeAccount.sol` | earlier design: one tree of 2^h leaves, leaf counter, explicit rotation |
-| `signer/` | Rust signer, reference verifier and a stateful wallet (`wallet-*` commands) |
+| `signer/` | Rust signer, reference verifier and a stateful wallet (`wallet-*` commands): sealed secret, integrity code, lock, split for a second device |
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |
 | `docs/SECURITY.md`, `tools/security_bounds.py` | the scheme against the papers it comes from, and the bound of ePrint 2025/055 evaluated for each profile |
@@ -183,8 +183,10 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * The recovery key is only as cold as its secret. The contract cannot tell whether it was derived from
   the same secret seed as the hot keys; if it was, recovery protects against a stuck tree but not against
   a stolen hot signer.
-* The signer's wallet commands keep state and write it to disk before releasing a signature, but the
-  secret seed sits in the wallet file in the clear. It is a test tool, not a key store.
+* The signer's wallet is a command-line tool, not a product. It seals the secret under a password, signs
+  its state so that an edited file is refused, locks the file while signing, reports when the account
+  moved without it, and can be split so that two devices never share a one-time key. What it cannot
+  do is in the last item of this list. There is no hardware signer.
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM, not with a bundler:
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. No EIP-8141 integration, no hardware signer.
@@ -196,8 +198,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
   the default `l1` profile gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under
   the multi-target assumption that SLH-DSA also relies on. The `ef` profile gives 138 and 65 under the
   proof as written.
-* The scheme is stateful for everyday use. A hot wallet run from one file on two devices at once, or a
-  bug in the signer, can make a one-time key sign twice; nothing on chain can prevent that. Losing the
+* The scheme is stateful for everyday use. A raw copy of a wallet file, or an old backup put back, signs
+  with the same one-time keys as the original, and so can a bug in the signer; nothing on chain can
+  prevent that. Two devices are safe only when the second file was made with `wallet-split`. Losing the
   wallet file is not in this class: `signer wallet-restore` rebuilds it from the seeds, the rebuilt
   wallet assumes every key of the current tree was used, and one `recover` moves the account on.
 * The recovery key keeps full strength for 16 recoveries (128 bits; 112 at 32, 96 at 64). There is no way

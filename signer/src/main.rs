@@ -25,7 +25,12 @@
 //!   signer wallet-info <file>                                       print kind, pubSeed, height, transaction number
 //!   signer wallet-seed <file>                                       print the public seed (hex)
 //!   signer wallet-root <file> [nonce]                               root of the hot tree of transaction `nonce` (or of the recovery tree)
-//!   signer wallet-sign <file> <chainNonce> <msg32>                  sign; the file is updated before the signature is printed
+//!   signer wallet-sign <file> <chainNonce> <msg32> [chainKey]       sign; the file is updated before the signature is printed.
+//!                                                                   With chainKey, refuse unless it is the key this wallet derives
+//!   signer wallet-seal <file>                                       encrypt the secret seed under a password
+//!   signer wallet-split <file> <newFile>                            give half of the leaves of every tree to a second file, for a second device
+//!   signer wallet-adopt <file> <chainNonce>                         accept that the account moved without this wallet (recovery, other device)
+//! A sealed wallet takes its password from SIGNER_PASSWORD, from the first line of SIGNER_PASSWORD_FILE, or from the terminal.
 mod fors;
 mod ts;
 mod ts_params;
@@ -371,57 +376,157 @@ fn fuzz_case(seed: u32, i: u32) -> FuzzCase {
     FuzzCase { ps, height, root, msg, sig, valid }
 }
 
+/// Password of a sealed wallet: SIGNER_PASSWORD, or the first line of the file named by
+/// SIGNER_PASSWORD_FILE, or typed at the terminal without echo.
+fn password_from_env() -> Result<Option<String>, String> {
+    if let Ok(p) = std::env::var("SIGNER_PASSWORD") {
+        return Ok(Some(p));
+    }
+    if let Ok(f) = std::env::var("SIGNER_PASSWORD_FILE") {
+        let text = std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?;
+        return Ok(Some(text.lines().next().unwrap_or("").to_string()));
+    }
+    Ok(None)
+}
+fn ask_password() -> Result<String, String> {
+    match password_from_env()? {
+        Some(p) => Ok(p),
+        None => rpassword::prompt_password("wallet password: ").map_err(|e| format!("cannot read a password: {e}")),
+    }
+}
+/// Password for a new seal: from the environment, or typed twice. None when there is neither an
+/// environment variable nor a terminal, which leaves the wallet unsealed.
+fn new_password() -> Result<Option<String>, String> {
+    use std::io::IsTerminal;
+    if let Some(p) = password_from_env()? {
+        return Ok(Some(p));
+    }
+    if !std::io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    let a = rpassword::prompt_password("new wallet password (empty: keep the secret in the clear): ").map_err(|e| e.to_string())?;
+    if a.is_empty() {
+        return Ok(None);
+    }
+    if a != rpassword::prompt_password("again: ").map_err(|e| e.to_string())? {
+        return Err("the two passwords differ".into());
+    }
+    Ok(Some(a))
+}
+fn seal_if_asked(w: &mut wallet::Wallet) -> Result<(), String> {
+    match new_password()? {
+        Some(p) => w.seal(&p, wallet::SCRYPT_LOG_N),
+        None => {
+            eprintln!("warning: no password given, the secret seed is stored in the clear. Use wallet-seal for anything real.");
+            Ok(())
+        }
+    }
+}
+
 fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
     use std::path::Path;
     let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| "missing argument".to_string());
     let path = Path::new(arg(2)?);
+    let fresh = |p: &Path| {
+        if p.exists() {
+            Err(format!("{} already exists; refusing to overwrite a wallet", p.display()))
+        } else {
+            Ok(())
+        }
+    };
     match cmd {
         "wallet-new" => {
-            if path.exists() {
-                return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
-            }
+            fresh(path)?;
             let kind = arg(3)?;
             let (height, pub_seed): (u32, ts::Seed) = if kind == "recovery" {
                 (0, parse_seed(arg(4)?))
             } else {
                 (arg(4)?.parse().map_err(|_| "bad height")?, wallet::random32()?[..ts::SEED_LEN].try_into().unwrap())
             };
-            let w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
+            let mut w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
+            seal_if_asked(&mut w)?;
             w.save(path)?;
             print!("{}", hx(&w.seed()?));
         }
         "wallet-restore" => {
-            if path.exists() {
-                return Err(format!("{} already exists; refusing to overwrite a wallet", path.display()));
-            }
+            fresh(path)?;
             let kind = arg(3)?;
-            let w = if kind == "recovery" {
+            let mut w = if kind == "recovery" {
                 wallet::Wallet::restore(kind, 0, parse32(arg(4)?), parse_seed(arg(5)?), 0)?
             } else {
                 let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
                 let nonce: u64 = arg(7)?.parse().map_err(|_| "bad transaction number")?;
                 wallet::Wallet::restore(kind, height, parse32(arg(5)?), parse_seed(arg(6)?), nonce)?
             };
+            seal_if_asked(&mut w)?;
             w.save(path)?;
             println!("restored; {} one-time keys are treated as spent", w.signed.len());
         }
         "wallet-info" => {
             let w = wallet::Wallet::load(path)?;
-            println!("kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}", w.kind, w.profile, w.pub_seed, w.height, w.nonce, w.signed.len());
+            let (first, count) = w.range();
+            println!(
+                "kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}\nsealed {}\nleaves of each tree {}..{}",
+                w.kind,
+                w.profile,
+                w.pub_seed,
+                w.height,
+                w.nonce,
+                w.signed.len(),
+                if w.is_sealed() { "yes" } else { "no" },
+                first,
+                first + count
+            );
         }
         "wallet-seed" => {
             print!("{}", hx(&wallet::Wallet::load(path)?.seed()?));
         }
         "wallet-root" => {
-            let w = wallet::Wallet::load(path)?;
+            let w = wallet::Wallet::open(path, ask_password)?;
             let nonce: u64 = a.get(3).map(|s| s.parse().map_err(|_| "bad transaction number")).transpose()?.unwrap_or(0);
             print!("{}", hx(&w.root(nonce)?));
         }
         "wallet-sign" => {
-            let mut w = wallet::Wallet::load(path)?;
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::open(path, ask_password)?;
             let nonce: u64 = arg(3)?.parse().map_err(|_| "bad nonce")?;
             let msg = parse32(arg(4)?);
-            print!("{}", hx(&w.sign(path, nonce, &msg)?));
+            let key = match a.get(5) {
+                Some(k) => Some(hex::decode(k.trim_start_matches("0x")).map_err(|e| format!("bad key: {e}"))?),
+                None => None,
+            };
+            print!("{}", hx(&w.sign_checked(path, nonce, &msg, key.as_deref())?));
+        }
+        "wallet-seal" => {
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::load(path)?;
+            if w.is_sealed() {
+                return Err("already sealed".into());
+            }
+            let p = new_password()?.ok_or("no password given: set SIGNER_PASSWORD or run in a terminal")?;
+            w.seal(&p, wallet::SCRYPT_LOG_N)?;
+            w.save(path)?;
+            println!("sealed; copies of the old file still hold the secret in the clear");
+        }
+        "wallet-adopt" => {
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::open(path, ask_password)?;
+            w.adopt(arg(3)?.parse().map_err(|_| "bad transaction number")?)?;
+            w.save(path)?;
+            println!("the wallet is at transaction {}", w.nonce);
+        }
+        "wallet-split" => {
+            let other_path = Path::new(arg(3)?);
+            fresh(other_path)?;
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::open(path, ask_password)?;
+            let other = w.split()?;
+            // this file gives up the leaves first; only then does the file that owns them come to exist
+            w.save(path)?;
+            other.save(other_path)?;
+            let (a0, an) = w.range();
+            let (b0, bn) = other.range();
+            println!("{} keeps leaves {}..{} of each tree, {} has {}..{}", path.display(), a0, a0 + an, other_path.display(), b0, b0 + bn);
         }
         _ => return Err("unknown wallet command".into()),
     }
