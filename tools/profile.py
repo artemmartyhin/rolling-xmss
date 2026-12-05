@@ -1,7 +1,7 @@
 """Generate the TS-XMSS parameter set for both sides: src/libraries/TSParams.sol and signer/src/ts_params.rs.
 
-    python tools/profile.py ef        the default: every size from the bounds of ePrint 2025/055, Section 6
-    python tools/profile.py l1        16-byte hash values and seed, as in SLH-DSA-128 (NIST level 1)
+    python tools/profile.py l1        the default: 16-byte hash values and seed, as in SLH-DSA-128 (NIST level 1)
+    python tools/profile.py ef        the conservative option: every size from the bounds of ePrint 2025/055, Section 6
     python tools/profile.py ef 12     the same for a lifetime of 2^12 one-time keys instead of 2^20
     python tools/profile.py l1 --tries 16     let the signer grind longer: 2^16 expected tries instead of 2^12
 
@@ -76,7 +76,7 @@ def parse(args):
         i = args.index("--tries")
         LOG_K = int(args[i + 1])
         del args[i:i + 2]
-    kind = args[0] if args else "ef"
+    kind = args[0] if args else "l1"
     ll = int(args[1]) if len(args) > 1 else DEFAULT_LIFETIME
     p = l1(ll) if kind == "l1" else ef(ll)
     name = kind if ll == DEFAULT_LIFETIME else f"{kind}{ll}"

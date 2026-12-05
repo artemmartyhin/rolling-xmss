@@ -26,9 +26,9 @@
 <text x="467.7" y="146.0" font-size="14" font-weight="600" fill="#191919">35,379</text>
 <text x="318" y="186.0" font-size="14" font-weight="600" fill="#191919" text-anchor="end">rolling-xmss</text>
 <text x="318" y="202.0" font-size="12" fill="#666666" text-anchor="end">208-bit hashes · stateful (1,024 keys) · 1,198-byte signature</text>
-<rect x="330" y="177.0" width="92.2" height="20" fill="#257de0"><title>rolling-xmss: verification 25,418 gas</title></rect>
-<path d="M424.2,177.0 h65.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-65.3 z" fill="#f47230"><title>rolling-xmss: signature 1,198 bytes, 19,168 gas</title></path>
-<text x="501.5" y="192.0" font-size="14" font-weight="600" fill="#191919">44,586</text>
+<rect x="330" y="177.0" width="96.2" height="20" fill="#257de0"><title>rolling-xmss: verification 26,498 gas</title></rect>
+<path d="M428.2,177.0 h65.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-65.3 z" fill="#f47230"><title>rolling-xmss: signature 1,198 bytes, 19,168 gas</title></path>
+<text x="505.4" y="192.0" font-size="14" font-weight="600" fill="#191919">45,666</text>
 <text x="318" y="232.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">QVault</text>
 <text x="318" y="248.0" font-size="12" fill="#666666" text-anchor="end">stateful (1,024 keys) · 916-byte signature</text>
 <rect x="330" y="223.0" width="168.9" height="20" fill="#257de0"><title>QVault: verification 46,339 gas</title></rect>

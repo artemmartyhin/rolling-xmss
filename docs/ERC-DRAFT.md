@@ -79,7 +79,7 @@ interface IRollingKeyAccount {
 ```
 
 `keyScheme` and `recoveryScheme` return the keccak256 hash of a published name that fixes the scheme and
-every parameter a signer needs, for example `TS-XMSS-keccak256/N26/S18/R24/C35/T340/L20`. Parameters that
+every parameter a signer needs, for example `TS-XMSS-keccak256/N16/S16/R24/C32/T314/L20`. Parameters that
 differ per account, such as a public seed, are exposed by functions the scheme defines.
 
 `signaturesPerKey` is the number of different messages the key in force can sign for one sequence number:
@@ -196,17 +196,17 @@ Measured cost of following these rules, whole transactions with an empty inner c
 
 | | Old gas rules | Rules live on Sepolia |
 |---|---|---|
-| direct call, 990-byte signature | 76,529 | 93,080 |
-| user operation through EntryPoint v0.7 | 122,629 | 145,229 |
+| direct call, 572-byte signature | 67,297 | 69,797 |
+| user operation through EntryPoint v0.7 | 113,299 | 135,899 |
 | the same from a minimal ECDSA account | 78,857 | 93,357 |
-| recovery, 5,432-byte stateless signature | 239,630 | 369,560 |
+| recovery, 3,352-byte stateless signature | 156,340 | 236,440 |
 
 ## Security Considerations
 
 **Key reuse cannot be prevented on chain.** If a signer breaks rules 11 to 16, two signatures by one
 one-time key exist and the account cannot know. For the reference scheme this was measured: two or four
 signatures by one key did not yield a forgery in about a thousand attempts each, eight did in
-about 1% of attempts and sixteen in about a quarter. Reuse is never safe; these figures only say how fast it fails.
+1 to 3% of attempts and sixteen in a quarter to a third, depending on the parameter set. Reuse is never safe; these figures only say how fast it fails.
 
 **Front-running.** Anyone can submit a signed action or a signed recovery. That is harmless because the
 message fixes what happens. A wallet MUST NOT sign two actions for one sequence number unless it accepts

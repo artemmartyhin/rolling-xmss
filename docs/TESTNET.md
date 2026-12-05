@@ -6,7 +6,27 @@ stateful wallet of the Rust signer. The broadcaster acts as its own bundler and 
 
 ## Live on Sepolia
 
-Current code, default parameter set `ef` (26-byte hash values), through the factory, 2026-12-05.
+Current code, 2026-12-05, both parameter sets. Every path of the account has run on a live network:
+creation through the factory, user operations through the EntryPoint, direct calls and a recovery. After
+each step the root in the account equalled the root the wallet computes for the next tree.
+
+### Default parameter set `l1` (16-byte hash values)
+
+| | Address or transaction | Gas |
+|---|---|---|
+| Factory | `0x2ee03f0c85c7ea98ee7f9d71a50e0b13bbd5c4fe` | 14,757,291 to deploy, once for everybody (`0x9e4f19ff64dd4c2d6c56d9262ac9374e9b5154c7a9bf99726e5650e80add6596`) |
+| Implementation behind the clones | `0x5f25C32f79C9A2aFD29c192D60EC3be39E22D1c5` | included above |
+| Account, a 130-byte clone | `0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2` | 531,198 to create (`0xef6f309f1bd53ffea319ca513349b7f3f91a9c9e3ba941f03e3192eae208dbec`) |
+| First user operation | `0xec3fc8000f745ae912513e2d2063f0807127591c3634963fd6fbe70d12e72182` | 340,934 |
+| Second user operation | `0x0f9420d17f43fc1cd2fe0c76cc9e8ec796177d89c69ccb25264b4254221f6e7e` | 145,106 |
+| Direct `execute` sending 1 wei, 572-byte signature | `0x4ce3cc23f18d64f1d72f9ce8b2d3e3416e0258d9ebdf9d295b9ac2e309b51060` | 78,857 |
+| `recover` with the stateless key, 3,352-byte signature | `0x67c21470262fd08b3fc97116a8750b1af333471a64c4e86849c7e54c7104e019` | 236,440 |
+| Direct `execute` with an empty call, after the recovery | `0x40f2ccb378096cd3e86bdb9e2ed3214ba7a35605e26468cfd969e9678d51446d` | 72,541 |
+
+The local tests under the Amsterdam profile gave 531,338 for creation, 73,429 for the empty direct call
+through a clone and exactly 236,440 for the recovery.
+
+### Conservative parameter set `ef` (26-byte hash values)
 
 | | Address or transaction | Gas |
 |---|---|---|
@@ -18,9 +38,7 @@ Current code, default parameter set `ef` (26-byte hash values), through the fact
 | Direct `execute`, 990-byte signature | `0x2e305c7ce98d78e3043e43e2874dc625a4bbcb338e7623101d7975267aefdd74` | 93,080 |
 | `recover` with the stateless key, 5,432-byte signature | `0x89b2cd0ff9222197d98cb1fa8681be4514e42f55d3beebaaa5309ffbcf949df4` | 369,560 |
 
-Every path of the account has now run on a live network: creation, user operations through the
-EntryPoint, a direct call and a recovery. After each step the root in the account equalled the root the
-wallet computes for the next tree. The local tests under the Amsterdam profile gave 531,566 for creation,
+The local tests under the Amsterdam profile gave 531,566 for creation,
 and exactly 93,080 and 369,560 for the direct call and the recovery.
 
 ### The calldata floor, measured

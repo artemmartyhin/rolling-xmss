@@ -27,21 +27,21 @@ cryptographer. Do not put funds behind it.**
 
 ## Numbers
 
-The default parameter set is `ef`: every size is taken from the bounds of ePrint 2025/055, the paper that
-proposes this family of signatures for Ethereum's post-quantum consensus. `l1` uses the 16-byte hash
-values that the other EVM verifiers measured below use, and is kept for comparison.
+Two parameter sets. `l1`, the default, uses 16-byte hash values, the length SLH-DSA-128 and the other EVM
+verifiers measured below use. `ef` takes every size from the bounds of ePrint 2025/055, the paper that
+proposes this family of signatures for Ethereum's post-quantum consensus; it is the conservative option
+and costs 418 more bytes per signature. The difference between them is which assumption about the hash
+the security argument needs, not a known attack: see [docs/SECURITY.md](docs/SECURITY.md).
 
 Whole transaction (base cost and calldata included, empty inner call), `RollingAccount`, 4 leaves per tree:
 
 | Profile | Hash bytes | Signature | Gas | Gas under Amsterdam rules |
 |---|---|---|---|---|
-| `ef` (default): every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,529 | 93,080 |
+| `l1` (default): 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,297 | 69,797 |
+| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,529 | 93,080 |
 | `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,352 | 88,984 |
-| `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,319 | 69,819 |
 
-The profiles rest on different assumptions about the hash, not on different known attacks. What each
-one gives, term by term, is in [docs/SECURITY.md](docs/SECURITY.md); `python tools/security_bounds.py ef`
-prints it.
+`python tools/security_bounds.py l1` prints what a profile gives, term by term.
 
 ### After Amsterdam the signature size is the price
 
@@ -50,48 +50,53 @@ empty one costs 12,000 gas, one with 1,000 zero bytes 76,000 and one with 1,000 
 A transaction pays at least 64 gas for every byte of calldata, whatever the byte.
 
 A direct `execute` in the `ef` profile carries 1,220 bytes of calldata and costs 15,000 + 64 x 1,220 =
-93,080 gas, on Sepolia and in the local tests alike. That is the floor: the 185 hash-chain steps and the
-storage write fit under it and cost nothing extra. Two consequences:
+93,080 gas, on Sepolia and in the local tests alike. That is the floor: the hash-chain steps and the
+storage write fit under it and cost nothing extra. With `l1` the same call carries 804 bytes, its floor
+is 66,456, and it costs 69,797: just above. Two consequences:
 
 * For a hash-based account the number to minimise is now bytes, not verification gas. A 4,164-byte
   stateless signature costs 266,496 gas in bytes alone, before anything is verified.
-* The comparison below prices signature bytes at 16 gas, the old rule. Under the new one the distance
-  between short and long signatures is four times larger.
+* This is what makes the conservative parameters expensive. Before the floor, longer hash values were
+  nearly free on the EVM, because keccak256 costs the same for any input up to 64 bytes. Now `ef` costs
+  23,000 gas more per direct call than `l1`.
 
-Several calls can share one signature: `executeBatch` with two calls costs 84,578 gas, against 153,058
+Several calls can share one signature: `executeBatch` with two calls costs 75,357 gas, against 134,594
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
-number of expected tries; a higher target means fewer chain steps on chain. Measured in profile `l1`
-under the old rules:
+number of expected tries; a higher target means fewer chain steps on chain:
 
-| Signer tries (`--tries`) | Verifier steps | Whole transaction (`l1`) |
+| Signer tries (`--tries`) | Verifier steps | Whole transaction |
 |---|---|---|
-| 2^12 (default) | 166 | 67,319 |
+| 2^12 (default) | 166 | 67,297 |
 | 2^16 | 145 | 65,590 |
 | 2^20 (about one second per signature on a laptop) | 128 | 64,150 |
 
 ePrint 2025/1332 chooses its target sums the same way. More tries need a slightly longer randomizer, which
-the generator accounts for. Where the calldata floor already decides the price, fewer steps save nothing.
+the generator accounts for. The last two rows were measured before the account gained its wallet-facing
+view functions and may be a few tens of gas off.
 
-Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `ef`):
+Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode):
 
 | What | Gas | Amsterdam rules |
 |---|---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 81,035 | 127,896 |
-| `handleOps` with one user operation, empty inner call, steady state | 122,629 | 145,229 |
-| `handleOps`, first operation of an account, inner call writing storage | 201,906 | 563,886 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,803 | 101,272 |
+| `handleOps` with one user operation, empty inner call, steady state | 113,299 | 135,899 |
+| `handleOps`, first operation of an account, inner call writing storage | 192,552 | 554,532 |
+| the same steady-state operation with `ef` | 122,629 | 145,229 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 | 93,357 |
 
-The post-quantum signature adds about 44,000 gas to a user operation, 55% over the leanest ECDSA account
-that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage). With `l1` the
-steady-state operation costs 113,209 (135,809 under Amsterdam rules).
+The post-quantum signature adds about 34,000 gas to a user operation, 44% over the leanest ECDSA account
+that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage); with `ef` it adds
+44,000, or 55%.
 
-On the live Sepolia network (2026-12-05, this code, profile `ef`) the factory is at
-`0x89f702c72bde243af3dfe1f15ecaba0988941267` and an account made by it at
-`0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`. Creating the account cost 531,462 gas, its first user
-operation 350,392, a steady-state one 154,516, a direct `execute` 93,080 and a recovery with the
-stateless key 369,560. Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
+On the live Sepolia network (2026-12-05, this code) every path of the account has run in both profiles:
+creation, user operations, a direct call and a recovery with the stateless key. For `l1` the factory is at
+`0x2ee03f0c85c7ea98ee7f9d71a50e0b13bbd5c4fe` and an account at
+`0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2`: 531,198 gas to create, 340,934 for its first user operation,
+145,106 for a steady-state one, 72,541 for a direct `execute` and 236,440 for a recovery. For `ef` the
+account is `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`: 154,516, 93,080 and 369,560 for the last three.
+Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 Creating an account. Deploying the full contract costs about 1.6 million gas under the old rules and
 11 million under Amsterdam's. `RollingAccountFactory` makes 130-byte clones instead, which read their
@@ -99,36 +104,30 @@ parameters from their own code:
 
 | | Old rules | Amsterdam rules |
 |---|---|---|
-| Create an account through the factory | 112,116 | 531,566 |
-| `execute` through a clone (direct account: 76,529 / 93,080) | 79,752 | 93,080 |
-| `handleOps` through a clone, steady state | 126,365 | 149,665 |
+| Create an account through the factory | 111,888 | 531,338 |
+| `execute` through a clone (direct account: 67,297 / 69,797) | 70,429 | 73,429 |
+| `handleOps` through a clone, steady state | 116,931 | 140,231 |
 
-A clone pays about 3,200 gas per transaction for the delegate call under the old rules, and nothing where
-the calldata floor decides. Its address is known before it exists.
+A clone pays about 3,100 gas per transaction for the delegate call. Its address is known before it exists.
 
-Recovery, the stateless path: a FORS signature is 5,432 bytes and `recover` costs 239,630 gas as a whole
-transaction (369,560 under Amsterdam rules), almost all of it the price of the bytes. It is the rare
-operation: a stuck tree or a lost wallet file.
+Recovery, the stateless path: a FORS signature is 3,352 bytes and `recover` costs 156,340 gas as a whole
+transaction (236,440 under Amsterdam rules, which is its calldata floor). With `ef` the signature is
+5,432 bytes and the cost 239,630 (369,560). It is the rare operation: a stuck tree or a lost wallet file.
 
 The account writes one existing storage slot per transaction and creates no state, so the higher price
-Amsterdam puts on state creation does not reach it; what it pays more for is calldata.
+Amsterdam puts on state creation does not reach it.
 
-The signer needs about 10,000 hashes per transaction with 4-leaf trees (`signer cost 2`): 2,250 to derive
-the next tree, 5,000 to find the randomizer, 2,600 to sign. A design with one tree of 1,024 leaves needs
-more than half a million hashes before its first signature. At the roughly 5,800 hashes per second that
-the SPHINCS- project reports for a Ledger Nano S+, that is about 1.7 seconds per transaction against 90
-seconds or more of key generation. This is an estimate from hash counts, not a measurement on a device.
+The signer needs about 8,000 hashes per transaction with 4-leaf trees (`signer cost 2`): 2,055 to derive
+the next tree, 3,800 to find the randomizer, 2,400 to sign. A design with one tree of 1,024 leaves needs
+526,000 hashes before its first signature. At the roughly 5,800 hashes per second that the SPHINCS-
+project reports for a Ledger Nano S+, that is about 1.4 seconds per transaction against 90 seconds of
+key generation. This is an estimate from hash counts, not a measurement on a device.
 
-Verification alone is 27.5k gas (25k with `l1`). A comparison with other hash-based verifiers, all
+Verification alone is 25k gas (27.5k with `ef`). A comparison with other hash-based verifiers, all
 measured in one stand, is in [bench/](bench/README.md). This repository appears twice: with the default
-208-bit hash values, and with 128-bit values, the length the other projects use.
+128-bit hash values, the length most of the other projects use, and with the 208-bit values of `ef`.
 
 ![Gas to verify one hash-based signature on the EVM](docs/img/bench.png)
-
-The two conventions disagree on how much to subtract for reduction loss. The `ef` profiles take the
-formulas from the scripts that accompany ePrint 2025/055 (`b-wagn/hashsig-parameters`). On the EVM the
-conservative choice costs no execution to speak of, because keccak256 costs the same for any input up
-to 64 bytes; it costs bytes.
 
 ## Layout
 
@@ -163,11 +162,11 @@ The account tests call the signer through FFI, so it has to be built first.
 
 Switching the parameter set:
 
-    python tools/profile.py l1
+    python tools/profile.py ef
     cd signer && cargo build --release && ./target/release/signer ts-vectors ../test/vectors && cd ..
     forge test
 
-`python tools/profile.py ef` restores the default. `--tries N` sets the signer's expected tries to 2^N.
+`python tools/profile.py l1` restores the default. `--tries N` sets the signer's expected tries to 2^N.
 
 ## Checks
 
@@ -175,7 +174,7 @@ Switching the parameter set:
     forge lint src/accounts src/libraries src/interfaces src/factory
     python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
     python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
-    python tools/security_bounds.py ef   # the bound of ePrint 2025/055 for a profile
+    python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
 
 Static analysis reports and the reasoning for every accepted finding are in [audits/](audits/README.md).
 
@@ -193,10 +192,10 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * The security analysis in [docs/SECURITY.md](docs/SECURITY.md) is the author's reading of the papers.
   Two steps in it are arguments rather than citations: that chaining many small trees under one seed
   loses nothing beyond what the hypertree argument loses, and that deriving consecutive randomizer
-  candidates from one PRF output does not weaken the bound. The default `ef` profile gives about 138
-  classical and 65 quantum bits under the proof of ePrint 2025/055 as written. The `l1` profile gives
-  about 93 and 25 under that proof; it reaches 122 and 58 only under the multi-target assumption that
-  SLH-DSA also relies on.
+  candidates from one PRF output does not weaken the bound. Under the proof of ePrint 2025/055 as written,
+  the default `l1` profile gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under
+  the multi-target assumption that SLH-DSA also relies on. The `ef` profile gives 138 and 65 under the
+  proof as written.
 * The scheme is stateful for everyday use. A hot wallet run from one file on two devices at once, or a
   bug in the signer, can make a one-time key sign twice; nothing on chain can prevent that. Losing the
   wallet file is not in this class: `signer wallet-restore` rebuilds it from the seeds, the rebuilt
