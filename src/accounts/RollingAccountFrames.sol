@@ -44,9 +44,11 @@ contract RollingAccountFrames is RollingAccount {
                                CONSTANTS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice Execution gas the roll frame must be given. Rolling writes one existing storage slot; this
-    ///         is several times what that costs, so the frame cannot fail for lack of gas.
-    uint256 public constant ROLL_GAS = 30_000;
+    /// @notice Execution gas the roll frame must be given. Rolling writes one existing storage slot. On the
+    ///         executable specification of the frames devnet the frame uses 10,911 gas (14,384 for the
+    ///         recovery roll, which logs an event); this is several times that, so the frame cannot fail
+    ///         for lack of gas. Gas that is not used is not paid for.
+    uint256 public constant ROLL_GAS = 50_000;
 
     uint256 private constant MODE_SENDER = 2;
     uint256 private constant MODE_POST_TX = 3;

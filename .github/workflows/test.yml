@@ -42,3 +42,32 @@ jobs:
         run: |
           python3 tools/ref_verify.py
           python3 tools/ref_verify.py fuzz 300 7
+
+  frames:
+    name: EIP-8141 frame transactions on the executable specification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the signer
+        working-directory: signer
+        run: cargo build --release
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Build the account and FrameEnv for the specification test
+        run: forge script script/FramesFixture.s.sol
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Send frame transactions from the account through ethereum/execution-specs
+        run: |
+          git clone --depth 1 --branch tests-frames-devnet@v1.0.0 https://github.com/ethereum/execution-specs
+          cp frames/test_rolling_account_frames.py execution-specs/tests/bogota/eip8141_frame_transactions/
+          cd execution-specs
+          uv sync
+          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py

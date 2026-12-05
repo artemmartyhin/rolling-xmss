@@ -1,9 +1,21 @@
 # The account as a sender of frame transactions (EIP-8141)
 
-**Status: designed, written, and tested against a stand-in for the new opcodes. Not yet executed on an
-implementation of the EIP.** The EIP is a draft and has changed between devnet releases; this follows the
-Bogota frames devnet of `ethereum/execution-specs` (branch `devnets/frames/1`, tag
-`tests-frames-devnet@v1.0.0`).
+**Status: runs on the executable specification of the frames devnet.** Eleven frame transactions sent by
+this account, signed by the Rust signer, are processed by `ethereum/execution-specs` at tag
+`tests-frames-devnet@v1.0.0` (branch `devnets/frames/1`) with the expected receipts and post-state. Not run
+on a client or a network. The EIP is a draft and has changed between devnet releases.
+
+| Transaction | Whole transaction | VERIFY frame | Roll frame |
+|---|---|---|---|
+| validation, roll, one call to a contract | 69,445 gas | 32,433 | 10,911 |
+| validation, roll, an ETH transfer | 75,469 | 32,433 | 10,911 |
+| recovery: validation by the stateless key, roll | 230,330 | 56,128 | 14,384 |
+
+The EIP's public mempool cap on validation is 100,000 gas; the everyday validation uses a third of it and
+the recovery a little over half. For comparison, under the rules of the Amsterdam upgrade a direct
+`execute` of the same account costs 69,797 gas and needs somebody else to send it, and a user operation
+through the ERC-4337 EntryPoint costs 135,899. A frame transaction is sent and paid for by the account
+itself and costs about what the bare call does.
 
 ## The problem
 
@@ -24,7 +36,7 @@ The `VERIFY` frame checks the signature of the transaction's signature hash unde
 refuses to approve unless the next frame is a roll that is certain to take effect:
 
 * a `SENDER` frame whose target is the account, calling `roll` with one argument;
-* with at least 30,000 execution gas, several times what one storage write costs;
+* with at least 50,000 execution gas, several times the 10,911 the roll uses;
 * not part of an atomic batch, where a later frame failing would undo it;
 * in a transaction without `POST_TX` frames, whose failure undoes every frame.
 
@@ -56,6 +68,8 @@ leaves its bytes out of the signature hash and does not interpret them.
 | `frames/FrameEnv.yul`, `frames/FrameEnv.bin` | the frame opcodes behind an ordinary call, 173 bytes. Solidity cannot emit them, so the account reads the transaction with a static call to this contract and approves with a delegate call to it |
 | `test/utils/MockFrameEnv.sol` | a stand-in for `FrameEnv` in a local EVM, which has no frame opcodes |
 | `test/unit/RollingAccountFrames.t.sol` | 15 tests of the account's decisions against the stand-in |
+| `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of both contracts, built with the test keys |
+| `frames/test_rolling_account_frames.py` | 11 frame transactions for the test framework of `ethereum/execution-specs` |
 
 `FrameEnv.bin` is the output of
 
@@ -63,29 +77,47 @@ leaves its bytes out of the signature hash and does not interpret them.
 
 with solc 0.8.28.
 
+## Running it on the executable specification
+
+    cd signer && cargo build --release && cd ..
+    forge script script/FramesFixture.s.sol            # writes frames/fixture.json
+
+    git clone --depth 1 --branch tests-frames-devnet@v1.0.0 https://github.com/ethereum/execution-specs
+    cp frames/test_rolling_account_frames.py execution-specs/tests/bogota/eip8141_frame_transactions/
+    cd execution-specs && uv sync
+    ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota \
+        tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py
+
+The test places `FrameEnv` and the account in the pre-state, builds each transaction, asks the signer for
+a signature of the digest of its signature hash, and lets the specification process it. CI does the same.
+
+| Case | Expected |
+|---|---|
+| a call; an ETH transfer | every frame succeeds, the key has rolled, the transfer arrived |
+| the call after the roll reverts | the transaction stays valid, that frame fails, the key has rolled |
+| bad signature; a key of another tree | invalid transaction |
+| no roll frame; roll inside an atomic batch; roll with 49,999 gas; roll aimed at another contract | invalid transaction |
+| recovery | the key has rolled, `Recovered` is logged |
+| recovery with a transfer after the roll | invalid transaction |
+
 ## What is tested and what is not
 
-Tested, in a local EVM with the stand-in: a valid signature approves and the roll installs the next key;
-the same signature is dead afterwards; a bad signature, a signature over another transaction and a key of
-another tree are refused; each of the eight ways the next frame can fail to be a sure roll is refused; the
-recovery key validates a recovery and nothing else, and only when the roll is the last frame; only the
-account itself can roll; outside a frame transaction nothing validates.
+On the executable specification: everything in the table above, which exercises every frame opcode
+`FrameEnv` uses, the approval, and the account's rules about the roll frame.
+
+In a local EVM with a stand-in for `FrameEnv` (`test/unit/RollingAccountFrames.t.sol`): the same decisions
+and a few more, such as a sponsored transaction where the account approves execution only, a transaction
+with a `POST_TX` frame, and a signature that is dead after the roll.
 
 Not tested:
 
-* **`FrameEnv` has never run.** The opcode bytes and the order of their operands were checked by hand
-  against `src/ethereum/forks/bogota/vm/instructions/frame.py` and against the assembly solc produces. That
-  is reading, not execution.
-* **No frame transaction has been processed.** Whether the protocol accepts the transaction, what it costs,
-  and whether the account's validation fits under the EIP's mempool cap of 100,000 gas are not measured.
-  The verifier alone costs 25,000; reading the transaction and the two extra calls should add a few
-  thousand. That is an estimate.
+* **No client and no network.** The specification is the reference the clients are tested against, but it
+  is not one of them.
 * **The mempool rules** (which opcodes and storage a validation may touch) are followed by construction:
-  validation reads the account's own storage and calls the account and one stateless contract. No node has
-  checked it.
-
-The executable specification can settle all three: it is a Python implementation of the devnet's EVM with a
-test framework that builds frame transactions. Running it is the next step.
+  validation reads the account's own storage and calls the account and one stateless contract. The
+  specification checks consensus, not mempool policy, and no node has checked it.
+* **A sponsored transaction and a `POST_TX` frame** are covered only against the stand-in.
+* **The symbolic checks** of `docs/FORMAL.md` do not cover this contract.
 
 ## Open questions this raises for the EIP
 

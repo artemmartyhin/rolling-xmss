@@ -5,7 +5,11 @@ libs = ["lib"]
 solc = "0.8.28"
 optimizer = true
 optimizer_runs = 10_000
-fs_permissions = [{ access = "read", path = "./test/vectors" }, { access = "read", path = "./test/fixtures" }]
+fs_permissions = [
+    { access = "read", path = "./test/vectors" },
+    { access = "read", path = "./test/fixtures" },
+    { access = "read-write", path = "./frames" },
+]
 ffi = true
 # every top-level call in a test runs as its own transaction, so reported gas includes the 21000 base and calldata
 isolate = true
