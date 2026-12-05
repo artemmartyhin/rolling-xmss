@@ -37,6 +37,8 @@ script = "test/formal"
 out = "out-formal"
 cache_path = "cache-formal"
 ffi = false
+# The frame-transaction account calls the verifiers from view functions, which the recording oracles are not.
+skip = ["src/accounts/RollingAccountFrames.sol"]
 remappings = [
     "src/libraries/TSXMSS.sol=test/formal/stubs/TSXMSS.sol",
     "src/libraries/TSFORS.sol=test/formal/stubs/TSFORS.sol",
