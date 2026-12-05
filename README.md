@@ -35,7 +35,7 @@ Whole transaction (base cost and calldata included, empty inner call), `RollingA
 
 | Profile | Hash bytes | Signature | Gas | Gas under Amsterdam rules |
 |---|---|---|---|---|
-| `ef` (default): every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,551 | 93,080 |
+| `ef` (default): every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,529 | 93,080 |
 | `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,352 | 88,984 |
 | `l1`: 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,319 | 69,819 |
 
@@ -58,7 +58,7 @@ storage write fit under it and cost nothing extra. Two consequences:
 * The comparison below prices signature bytes at 16 gas, the old rule. Under the new one the distance
   between short and long signatures is four times larger.
 
-Several calls can share one signature: `executeBatch` with two calls costs 84,578 gas, against 153,102
+Several calls can share one signature: `executeBatch` with two calls costs 84,578 gas, against 153,058
 for two separate transactions. A batch is atomic.
 
 The signer can trade its own work for gas. The target sum is the largest one it hits within a chosen
@@ -78,9 +78,9 @@ Through ERC-4337 (`RollingAccount4337`, real EntryPoint v0.7 bytecode, profile `
 
 | What | Gas | Amsterdam rules |
 |---|---|---|
-| `validateUserOp` with prefund, as a transaction from the EntryPoint | 80,968 | 127,896 |
-| `handleOps` with one user operation, empty inner call, steady state | 122,539 | 145,139 |
-| `handleOps`, first operation of an account, inner call writing storage | 201,816 | 563,796 |
+| `validateUserOp` with prefund, as a transaction from the EntryPoint | 81,035 | 127,896 |
+| `handleOps` with one user operation, empty inner call, steady state | 122,629 | 145,229 |
+| `handleOps`, first operation of an account, inner call writing storage | 201,906 | 563,886 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 | 93,357 |
 
 The post-quantum signature adds about 44,000 gas to a user operation, 55% over the leanest ECDSA account
@@ -88,9 +88,9 @@ that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no stor
 steady-state operation costs 113,209 (135,809 under Amsterdam rules).
 
 On the live Sepolia network (2026-12-05, this code, profile `ef`) the factory is at
-`0xfb650ea886f71cc9472019daae317d2910193e1c` and an account made by it at
-`0x44e1c502388dfB35c35BC565F49da12855277560`. Creating the account cost 531,462 gas, its first user
-operation 350,266, a steady-state one 154,450, a direct `execute` 93,080 and a recovery with the
+`0x89f702c72bde243af3dfe1f15ecaba0988941267` and an account made by it at
+`0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`. Creating the account cost 531,462 gas, its first user
+operation 350,392, a steady-state one 154,516, a direct `execute` 93,080 and a recovery with the
 stateless key 369,560. Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 Creating an account. Deploying the full contract costs about 1.6 million gas under the old rules and
@@ -100,8 +100,8 @@ parameters from their own code:
 | | Old rules | Amsterdam rules |
 |---|---|---|
 | Create an account through the factory | 112,116 | 531,566 |
-| `execute` through a clone (direct account: 76,551 / 93,080) | 79,751 | 93,080 |
-| `handleOps` through a clone, steady state | 126,275 | 149,575 |
+| `execute` through a clone (direct account: 76,529 / 93,080) | 79,752 | 93,080 |
+| `handleOps` through a clone, steady state | 126,365 | 149,665 |
 
 A clone pays about 3,200 gas per transaction for the delegate call under the old rules, and nothing where
 the calldata floor decides. Its address is known before it exists.
@@ -141,6 +141,7 @@ to 64 bytes; it costs bytes.
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
+| `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
 | `src/accounts/TreeAccount.sol` | earlier design: one tree of 2^h leaves, leaf counter, explicit rotation |
 | `signer/` | Rust signer, reference verifier and a stateful wallet (`wallet-*` commands) |
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |

@@ -46,3 +46,8 @@ uint256 constant TS_MSG_LEN = 88;
 uint256 constant TS_CHAIN_IN = 58; // tweak | x
 uint256 constant TS_NODE_R = 58; // tweak | left | right
 uint256 constant TS_NODE_IN = 84;
+
+// Names of the two schemes with every size, hashed: what an account reports to a wallet.
+bytes32 constant TS_SCHEME_ID = keccak256("TS-XMSS-keccak256/N26/S18/R24/C35/T340/L20");
+bytes32 constant TS_FORS_SCHEME_ID = keccak256("TS-FORS-keccak256/N26/S18/R24/K16/A12");
+uint256 constant TS_FORS_SIGS = 16; // recoveries at full strength

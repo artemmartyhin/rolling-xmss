@@ -10,13 +10,13 @@ Current code, default parameter set `ef` (26-byte hash values), through the fact
 
 | | Address or transaction | Gas |
 |---|---|---|
-| Factory | `0xfb650ea886f71cc9472019daae317d2910193e1c` | 14,194,136 to deploy, once for everybody (`0x45017ad9855d8ba37e8c7127d774c987dd6a37b739e05f0a60e281416f1f3036`) |
-| Implementation behind the clones | `0x5BbD02433D5220d6Cbb2B20E4C4A3Ff891D1F547` | included above |
-| Account, a 130-byte clone | `0x44e1c502388dfB35c35BC565F49da12855277560` | 531,462 to create (`0x4b47d0d32ec4db31068474ac0a4e7024f2802a7a382583f3d6228d090f7dba7d`) |
-| First user operation | `0x9a362d023810158468019ab8782068b5616704d529ac775ba8b09c0e247b968a` | 350,266 |
-| Second user operation | `0x03265a4fcd0fb01cfa1be1d13d97d22e46d6258a90fd720ec4412934e386cda1` | 154,450 |
-| Direct `execute`, 990-byte signature | `0x2943a74dfe4308069d70b2a839c7552c3d3be074918ed4c5c6fe28ab715eb5b7` | 93,080 |
-| `recover` with the stateless key, 5,432-byte signature | `0x6d9a224d24aa01a0b61c11c9470b8f1ecbc9af615b0fb6233815a4f283336a71` | 369,560 |
+| Factory | `0x89f702c72bde243af3dfe1f15ecaba0988941267` | 14,580,827 to deploy, once for everybody (`0x1f3a261cfa3fb7eeb1cf9c40d6730f25e29b6417f90e68ffa5d5b732b8dee186`) |
+| Implementation behind the clones | `0x293211b1c7c628E38181C1cAdc621f619c939E83` | included above |
+| Account, a 130-byte clone | `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc` | 531,462 to create (`0x4be6c481fcb8cb963d75891558875f308d9f08293f5f1ae9dcb25553c7cf93d1`) |
+| First user operation | `0xb4cc0ff9b91508ec5f45b98aea70f01edca35370fa6d2810b78a40d428f5b9d0` | 350,392 |
+| Second user operation | `0xae7392278f34f39d6d97948345f390f21aa19ebcc2ee77ef2d601904104fe3bd` | 154,516 |
+| Direct `execute`, 990-byte signature | `0x2e305c7ce98d78e3043e43e2874dc625a4bbcb338e7623101d7975267aefdd74` | 93,080 |
+| `recover` with the stateless key, 5,432-byte signature | `0x89b2cd0ff9222197d98cb1fa8681be4514e42f55d3beebaaa5309ffbcf949df4` | 369,560 |
 
 Every path of the account has now run on a live network: creation, user operations through the
 EntryPoint, a direct call and a recovery. After each step the root in the account equalled the root the
@@ -57,7 +57,7 @@ The account's code is 131 bytes and it answers `pubSeed()` and `entryPoint()` fr
 operation its root equalled the root the wallet computes for the next tree. Local tests under the Amsterdam
 profile predicted 536,207 for creation and 140,176 for a steady-state operation through a clone.
 
-The factory deployment needs an explicit gas limit: it uses 14.5 million gas, the limit per transaction is
+The factory deployment needs an explicit gas limit: it uses about 14.5 million gas, the limit per transaction is
 16,777,216, and `forge script` would estimate it with the old rules.
 
     cast send --rpc-url <rpc> --account sepolia-deployer --gas-limit 16500000 --create $(forge inspect src/factory/RollingAccountFactory.sol:RollingAccountFactory bytecode)

@@ -96,7 +96,7 @@ contract Demo4337 is Script {
         console.log("account", address(acct));
 
         // One user operation: the account sends 1 wei to the broadcaster.
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         PackedUserOperation[] memory ops = new PackedUserOperation[](1);
         ops[0].sender = address(acct);
         ops[0].nonce = EP.getNonce(address(acct), 0);
@@ -114,7 +114,7 @@ contract Demo4337 is Script {
         EP.handleOps(ops, payable(msg.sender));
         vm.stopBroadcast();
 
-        (bytes32 root, uint64 nonceAfter) = acct.state();
+        (bytes32 root, uint64 nonceAfter) = acct.keyState();
         require(nonceAfter == nonce + 1 && root == nextRoot, "key did not roll");
         console.log("transaction number after the operation", nonceAfter);
     }

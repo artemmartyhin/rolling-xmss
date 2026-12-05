@@ -6,6 +6,7 @@ import {RollingAccount4337} from "src/accounts/RollingAccount4337.sol";
 import {RollingAccountClone} from "src/accounts/RollingAccountClone.sol";
 import {RollingAccountFactory} from "src/factory/RollingAccountFactory.sol";
 import {PackedUserOperation} from "src/interfaces/IAccount.sol";
+import {TS_FORS_SCHEME_ID, TS_FORS_SIGS, TS_SCHEME_ID} from "src/libraries/TSParams.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
 
@@ -40,7 +41,12 @@ contract RollingAccountFactoryTest is SignerTest {
         assertEq(acct.height(), H);
         assertEq(acct.recoveryKey(), recKey);
         assertEq(acct.entryPoint(), ep);
-        (bytes32 root, uint64 nonce) = acct.state();
+        // what a wallet reads to learn how to sign for this account
+        assertEq(acct.keyScheme(), TS_SCHEME_ID);
+        assertEq(acct.recoveryScheme(), TS_FORS_SCHEME_ID);
+        assertEq(acct.signaturesPerKey(), 4);
+        assertEq(acct.recoveryBudget(), TS_FORS_SIGS);
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, root0);
         assertEq(nonce, 0);
     }
@@ -68,14 +74,14 @@ contract RollingAccountFactoryTest is SignerTest {
             assertTrue(success);
             assertEq(target.last(), 100 + n);
         }
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 3);
     }
 
     function test_recover_through_a_clone() public {
         bytes32 r1 = _tsRoot(H, 1);
         acct.recover(r1, _forsSign(acct.recoverDigest(r1)));
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, r1);
         assertEq(nonce, 1);
     }

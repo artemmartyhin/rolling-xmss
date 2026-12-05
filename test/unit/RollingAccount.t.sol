@@ -45,7 +45,7 @@ contract RollingAccountTest is SignerTest {
         for (uint64 n = 0; n < 5; n++) {
             assertTrue(_exec(n, uint32(n % 4), 100 + n));
             assertEq(target.last(), 100 + n);
-            (bytes32 root, uint64 nonce) = acct.state();
+            (bytes32 root, uint64 nonce) = acct.keyState();
             assertEq(nonce, n + 1);
             assertEq(root, _root(n + 1));
         }
@@ -95,7 +95,7 @@ contract RollingAccountTest is SignerTest {
         bytes memory sig = _sign(0, acct.digest(address(target), 0, data, next));
         (bool success,) = acct.execute(address(target), 0, data, next, sig);
         assertFalse(success);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, next);
         assertEq(nonce, 1);
         assertTrue(_exec(1, 0, 5));
@@ -116,7 +116,7 @@ contract RollingAccountTest is SignerTest {
 
         bytes32 r2 = _root(2);
         acct.recover(r2, _signRecovery(acct.recoverDigest(r2)));
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, r2);
         assertEq(nonce, 2);
 
@@ -147,7 +147,7 @@ contract RollingAccountTest is SignerTest {
         acct.recover(_root(3), forR2);
 
         acct.recover(r2, forR2);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, r2);
         assertEq(nonce, 2);
     }
@@ -182,7 +182,7 @@ contract RollingAccountTest is SignerTest {
         assertEq(target.last(), 5);
         assertEq(target.received(), 0.1 ether);
         assertEq(address(0xBEEF).balance, 0.2 ether);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, next);
         assertEq(nonce, 1);
     }
@@ -197,7 +197,7 @@ contract RollingAccountTest is SignerTest {
         assertEq(target.last(), 0);
         assertEq(target.received(), 0);
         assertEq(address(acct).balance, balance);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, next);
         assertEq(nonce, 1);
         assertTrue(_exec(1, 0, 9));
@@ -241,7 +241,7 @@ contract RollingAccountTest is SignerTest {
         bytes memory sig = _sign(uint32(last << H), acct.digest(address(target), 0, data, next));
         (bool success,) = acct.execute(address(target), 0, data, next, sig);
         assertTrue(success);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, next);
         assertEq(nonce, treesPerEpoch);
 
@@ -256,7 +256,7 @@ contract RollingAccountTest is SignerTest {
         sig = _signerWith(sk1, "ts-sign", seed1, H, 0, d, true);
         (success,) = acct.execute(address(target), 0, data, next2, sig);
         assertTrue(success);
-        (root, nonce) = acct.state();
+        (root, nonce) = acct.keyState();
         assertEq(root, next2);
         assertEq(nonce, treesPerEpoch + 1);
     }

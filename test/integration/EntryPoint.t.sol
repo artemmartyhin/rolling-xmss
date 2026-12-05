@@ -74,7 +74,7 @@ contract EntryPointIntegrationTest is SignerTest {
         uint256 gasUsed = _lastTxGas();
 
         assertEq(target.last(), 7);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, _tsRoot(H, 1));
         assertEq(nonce, 1);
         assertEq(EP.getNonce(address(acct), 0), 1);
@@ -108,7 +108,7 @@ contract EntryPointIntegrationTest is SignerTest {
         _sign(op2, 1, 0);
         _handle(op2);
         uint256 gasUsed = _lastTxGas();
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 2);
         emit log_named_uint(
             "handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed
@@ -147,7 +147,7 @@ contract EntryPointIntegrationTest is SignerTest {
         _sign(b, 1, 0);
         _handle(b);
         assertEq(target.last(), 2);
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 2);
     }
 
@@ -176,7 +176,7 @@ contract EntryPointIntegrationTest is SignerTest {
         vm.prank(BUNDLER, BUNDLER);
         vm.expectRevert();
         EP.handleOps(ops, BUNDLER);
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 0);
     }
 
@@ -188,7 +188,7 @@ contract EntryPointIntegrationTest is SignerTest {
         PackedUserOperation memory op = _op(cd, 2);
         _sign(op, 0, 0);
         _handle(op);
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 1);
         assertEq(EP.getNonce(address(acct), 0), 1);
     }

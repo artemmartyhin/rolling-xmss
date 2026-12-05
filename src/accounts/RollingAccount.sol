@@ -3,7 +3,15 @@ pragma solidity 0.8.28;
 
 import {TSFORS} from "../libraries/TSFORS.sol";
 import {TSXMSS} from "../libraries/TSXMSS.sol";
-import {TS_LOG_LIFETIME, TS_N_SHIFT, TS_SEED_LEN} from "../libraries/TSParams.sol";
+import {IRollingKeyAccount} from "../interfaces/IRollingKeyAccount.sol";
+import {
+    TS_FORS_SCHEME_ID,
+    TS_FORS_SIGS,
+    TS_LOG_LIFETIME,
+    TS_N_SHIFT,
+    TS_SCHEME_ID,
+    TS_SEED_LEN
+} from "../libraries/TSParams.sol";
 
 /// @title RollingAccount
 /// @notice Smart account owned by a rolling chain of tiny TS-XMSS trees: one tree per transaction.
@@ -34,7 +42,7 @@ import {TS_LOG_LIFETIME, TS_N_SHIFT, TS_SEED_LEN} from "../libraries/TSParams.so
 ///      leave it replayable.
 ///
 ///      Not audited. Not safe against a signer that reuses a leaf for two different messages.
-contract RollingAccount {
+contract RollingAccount is IRollingKeyAccount {
     /*//////////////////////////////////////////////////////////////
                                  TYPES
     //////////////////////////////////////////////////////////////*/
@@ -91,11 +99,6 @@ contract RollingAccount {
     /// @param calls Number of calls in the batch.
     /// @param success Whether every call succeeded. If not, none of them took effect. The key rolls either way.
     event BatchExecuted(uint64 indexed nonce, uint32 leaf, uint256 calls, bool success);
-
-    /// @notice The recovery key skipped the current hot tree and installed a new root.
-    /// @param nonce Number of the tree that was skipped.
-    /// @param newRoot Root now in force (tree `nonce + 1`).
-    event Recovered(uint64 indexed nonce, bytes32 newRoot);
 
     /*//////////////////////////////////////////////////////////////
                                  ERRORS
@@ -234,10 +237,10 @@ contract RollingAccount {
                                  VIEWS
     //////////////////////////////////////////////////////////////*/
 
-    /// @notice The key in force.
+    /// @inheritdoc IRollingKeyAccount
     /// @return root Root of hot tree number `nonce`, left-aligned.
     /// @return nonce Transactions accepted so far.
-    function state() external view returns (bytes32 root, uint64 nonce) {
+    function keyState() external view returns (bytes32 root, uint64 nonce) {
         uint256 s = _rootAndNonce;
         // forge-lint: disable-next-line(unsafe-typecast)
         return (bytes32(s & ~NONCE_MASK), uint64(s & NONCE_MASK));
@@ -253,9 +256,32 @@ contract RollingAccount {
         (, h,) = _config();
     }
 
-    /// @notice The FORS recovery key, left-aligned.
+    /// @inheritdoc IRollingKeyAccount
+    /// @dev The FORS key, left-aligned.
     function recoveryKey() external view returns (bytes32 key) {
         (,, key) = _config();
+    }
+
+    /// @inheritdoc IRollingKeyAccount
+    function keyScheme() external pure returns (bytes32) {
+        return TS_SCHEME_ID;
+    }
+
+    /// @inheritdoc IRollingKeyAccount
+    /// @dev The leaves of one hot tree.
+    function signaturesPerKey() external view returns (uint256 count) {
+        (, uint256 h,) = _config();
+        return 1 << h;
+    }
+
+    /// @inheritdoc IRollingKeyAccount
+    function recoveryScheme() external pure returns (bytes32) {
+        return TS_FORS_SCHEME_ID;
+    }
+
+    /// @inheritdoc IRollingKeyAccount
+    function recoveryBudget() external pure returns (uint256) {
+        return TS_FORS_SIGS;
     }
 
     /// @notice Digest the hot signer signs for `execute`.

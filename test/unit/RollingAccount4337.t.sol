@@ -61,7 +61,7 @@ contract RollingAccount4337Test is SignerTest {
         uint256 v = acct.validateUserOp(op, h, 0.01 ether);
         assertEq(v, 0);
         assertEq(EP.balance, 0.01 ether);
-        (bytes32 root, uint64 nonce) = acct.state();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(root, _tsRoot(H, 1));
         assertEq(nonce, 1);
 
@@ -77,7 +77,7 @@ contract RollingAccount4337Test is SignerTest {
         _signOp(op, 0, 0);
         vm.prank(EP);
         assertEq(acct.validateUserOp(op, keccak256("another hash"), 0.01 ether), 1);
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 0);
         assertEq(EP.balance, 0);
 
@@ -139,7 +139,7 @@ contract RollingAccount4337Test is SignerTest {
         vm.prank(EP);
         (bool ok,) = address(acct).call(op.callData);
         assertFalse(ok);
-        (, uint64 nonce) = acct.state();
+        (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 1);
     }
 
