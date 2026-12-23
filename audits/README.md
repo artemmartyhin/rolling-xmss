@@ -19,7 +19,7 @@ a current version.
 
 To repeat them on the current code:
 
-    slither . --filter-paths "lib/|test/|src/reference/|bench/|script/" --checklist --show-ignored-findings > audits/slither.md
+    slither . --filter-paths "lib/|test/|earlier/|bench/|script/" --checklist --show-ignored-findings > audits/slither.md
     aderyn . -i src/accounts,src/libraries,src/verifiers,src/interfaces,src/factory -o audits/aderyn.md
     forge lint src/accounts src/libraries src/verifiers src/interfaces src/factory
 

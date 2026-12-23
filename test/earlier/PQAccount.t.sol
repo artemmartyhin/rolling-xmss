@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {PQAccount} from "src/reference/PQAccount.sol";
+import {PQAccount} from "earlier/PQAccount.sol";
 import {Target} from "test/utils/Target.sol";
 
 /// Reference account. Uses the Rust signer through FFI: build it first (`cd signer && cargo build --release`).

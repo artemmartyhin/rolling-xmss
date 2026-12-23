@@ -2,8 +2,8 @@
 pragma solidity ^0.8.28;
 
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
-import {TreeAccount} from "src/accounts/TreeAccount.sol";
-import {PQAccount} from "src/reference/PQAccount.sol";
+import {TreeAccount} from "earlier/TreeAccount.sol";
+import {PQAccount} from "earlier/PQAccount.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 import {Target} from "test/utils/Target.sol";
 

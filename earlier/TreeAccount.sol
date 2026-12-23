@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {TSXMSS} from "../libraries/TSXMSS.sol";
-import {TS_N_SHIFT} from "../libraries/TSParams.sol";
+import {TSXMSS} from "src/libraries/TSXMSS.sol";
+import {TS_N_SHIFT} from "src/libraries/TSParams.sol";
 
 /// @title TreeAccount
 /// @notice Smart account owned by one TS-XMSS tree at a time, with the chain as the signer's state.
