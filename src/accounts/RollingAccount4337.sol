@@ -49,7 +49,7 @@ contract RollingAccount4337 is RollingAccount, IAccount {
 
     /// @param pubSeed_ Public seed, left-aligned.
     /// @param root_ Root of hot tree 0, left-aligned.
-    /// @param height_ Height of every hot tree, at most 8.
+    /// @param height_ Height of every hot tree, at most MAX_TREE_HEIGHT.
     /// @param recoveryKey_ FORS recovery key, left-aligned.
     /// @param entryPoint_ ERC-4337 EntryPoint (v0.7) allowed to validate and execute user operations.
     constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryKey_, address entryPoint_)
@@ -108,6 +108,7 @@ contract RollingAccount4337 is RollingAccount, IAccount {
     /// @notice Make the calls of a validated user operation, all or nothing.
     /// @param calls Calls to make, in order.
     function executeBatchFromEntryPoint(Call[] calldata calls) external onlyEntryPoint {
+        // The loop of `runBatch`, repeated: sharing it costs 34 gas per batch.
         for (uint256 i = 0; i < calls.length; ++i) {
             // slither-disable-start low-level-calls,arbitrary-send-eth,calls-loop,missing-zero-check
             // forge-lint: disable-next-line(low-level-calls, arbitrary-send-eth, calls-loop, unused-return)

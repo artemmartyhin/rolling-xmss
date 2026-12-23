@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import {MAX_TREE_HEIGHT} from "../accounts/RollingAccount.sol";
 import {RollingAccountClone} from "../accounts/RollingAccountClone.sol";
 
 /// @title RollingAccountFactory
@@ -34,7 +35,7 @@ contract RollingAccountFactory {
     /// @notice Create the account for these parameters, or return it if it already exists.
     /// @param pubSeed Public seed, left-aligned.
     /// @param root Root of hot tree 0, left-aligned.
-    /// @param height Height of every hot tree, at most 8.
+    /// @param height Height of every hot tree, at most MAX_TREE_HEIGHT.
     /// @param recoveryKey FORS recovery key, left-aligned.
     /// @param entryPoint ERC-4337 EntryPoint (v0.7) the account trusts.
     /// @return account The account.
@@ -42,7 +43,7 @@ contract RollingAccountFactory {
         external
         returns (address account)
     {
-        if (height > 8) revert InvalidHeight();
+        if (height > MAX_TREE_HEIGHT) revert InvalidHeight();
         if (entryPoint == address(0)) revert InvalidEntryPoint();
         bytes memory code = _creationCode(pubSeed, height, recoveryKey, entryPoint);
         account = _predict(keccak256(code), root);

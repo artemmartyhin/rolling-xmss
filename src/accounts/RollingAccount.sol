@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 // The two verifiers are imported by project path, not by relative path, so that the `formal` build
 // profile can put an oracle in their place and check this contract's logic for every answer (test/formal).
+// Sizes are taken from TSParams and not from the libraries for the same reason: the oracles have none.
 import {TSFORS} from "src/libraries/TSFORS.sol";
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
 import {IRollingKeyAccount} from "../interfaces/IRollingKeyAccount.sol";
@@ -14,6 +15,9 @@ import {
     TS_SCHEME_ID,
     TS_SEED_LEN
 } from "../libraries/TSParams.sol";
+
+/// @dev Largest height of a hot tree: 256 one-time keys for one transaction.
+uint256 constant MAX_TREE_HEIGHT = 8;
 
 /// @title RollingAccount
 /// @notice Smart account owned by a rolling chain of tiny TS-XMSS trees: one tree per transaction.
@@ -129,10 +133,10 @@ contract RollingAccount is IRollingKeyAccount {
 
     /// @param pubSeed_ Public seed, left-aligned (TSXMSS.SEED_LEN bytes are used).
     /// @param root_ Root of hot tree 0, left-aligned.
-    /// @param height_ Height of every hot tree, at most 8.
+    /// @param height_ Height of every hot tree, at most MAX_TREE_HEIGHT.
     /// @param recoveryKey_ FORS recovery key, left-aligned.
     constructor(bytes32 pubSeed_, bytes32 root_, uint256 height_, bytes32 recoveryKey_) {
-        if (height_ > 8) revert InvalidHeight();
+        if (height_ > MAX_TREE_HEIGHT) revert InvalidHeight();
         if (TS_N_SHIFT < 48) revert UnsupportedHashLength();
         _pubSeed = pubSeed_;
         _height = height_;
@@ -228,11 +232,7 @@ contract RollingAccount is IRollingKeyAccount {
         (bytes32 seed,, bytes32 recKey) = _config();
         if (!TSFORS.verify(seed, recKey, recoverDigest(newRoot), sig)) revert BadSignature();
 
-        // The nonce never exceeds 2^64 in any lifetime; the slot gives it at least 48 bits.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        uint64 nonce = uint64(_rootAndNonce & NONCE_MASK);
-        _rootAndNonce = (uint256(newRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
-        emit Recovered(nonce, newRoot);
+        emit Recovered(_install(newRoot), newRoot);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -362,6 +362,7 @@ contract RollingAccount is IRollingKeyAccount {
         // leaf must be one of the 2^height leaves of the tree this transaction number maps to, which also
         // keeps every hot leaf below 2^TS_LOG_LIFETIME.
         ok = ok && leaf >> hotHeight == tree;
+        // Written out here and in `_install`: a shared helper costs 47 gas on every transaction.
         if (ok) _rootAndNonce = (uint256(nextRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }
 
@@ -375,6 +376,15 @@ contract RollingAccount is IRollingKeyAccount {
             mstore(TS_SEED_LEN, shl(224, epoch))
             derived := keccak256(0x00, add(TS_SEED_LEN, 4))
         }
+    }
+
+    /// @dev Replace the key in force and count the transaction, with no signature check of its own.
+    /// @return nonce The transaction number that was current.
+    function _install(bytes32 root) internal returns (uint64 nonce) {
+        // The nonce never exceeds 2^64 in any lifetime; the slot gives it at least 48 bits.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        nonce = uint64(_rootAndNonce & NONCE_MASK);
+        _rootAndNonce = (uint256(root) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }
 
     /// @dev `_tryRoll` that reverts with BadSignature instead of returning false.

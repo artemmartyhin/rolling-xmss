@@ -132,7 +132,6 @@ uint256 constant TS_STEP_BYTE = {seed + 9}; // offset of c inside the tweak word
 uint256 constant TS_RHO_LEN = {rho};
 uint256 constant TS_LOGW = {LOGW};
 uint256 constant TS_WMAX = {w - 1};
-uint256 constant TS_CHAINS = {chains};
 uint256 constant TS_TARGET = {target};
 uint256 constant TS_LOG_LIFETIME = {lifetime}; // log2 of the one-time keys allowed under one public seed
 uint256 constant TS_MAX_LEAF = {1 << lifetime};

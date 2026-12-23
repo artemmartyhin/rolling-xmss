@@ -31,6 +31,8 @@ contract TSXMSSProofVerifier {
         bytes calldata sig = input[HEAD:];
         uint256 path = sig.length - TSXMSS.SIG_FIXED;
         uint256 height = path / TSXMSS.N;
+        // The division followed by the multiplication is the test: the path must be whole hash values.
+        // forge-lint: disable-next-line(divide-before-multiply)
         if (path != height * TSXMSS.N) revert BadProof();
 
         bytes32 seed = bytes32(input[CLAIM:CLAIM + TSXMSS.SEED_LEN]);

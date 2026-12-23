@@ -168,6 +168,7 @@ contract RollingAccountFrames is RollingAccount {
         uint256 s = _rootAndNonce;
         uint256 nonce = s & NONCE_MASK;
         (bytes32 seed, uint256 hotHeight,) = _config();
+        // The tree in force, computed as in `_tryRoll`: a shared helper costs 58 gas on every transaction.
         uint256 treesPerEpochLog = TS_LOG_LIFETIME - hotHeight;
         return FrameClaims.hotKey(
             _epochSeed(seed, nonce >> treesPerEpochLog), bytes32(s), hotHeight, nonce & ((1 << treesPerEpochLog) - 1)
@@ -263,16 +264,10 @@ contract RollingAccountFrames is RollingAccount {
     /// @dev APPROVE with everything this frame is allowed: execution, and payment unless a sponsor pays.
     function _approve(uint256 scope) private {
         // The frame opcodes exist only as raw bytes; FrameEnv is the trusted, immutable place for them.
+        // The scope is one of the protocol's approval codes, 1 to 3, so one byte holds it.
         // slither-disable-next-line low-level-calls,controlled-delegatecall
+        // forge-lint: disable-next-line(controlled-delegatecall, unsafe-typecast)
         (bool approved,) = _frameEnv.delegatecall(abi.encodePacked(uint8(scope)));
         if (!approved) revert ApprovalRefused();
-    }
-
-    /// @dev Replace the key in force and count the transaction.
-    /// @return nonce The transaction number that was current.
-    function _install(bytes32 root) private returns (uint64 nonce) {
-        // forge-lint: disable-next-line(unsafe-typecast)
-        nonce = uint64(_rootAndNonce & NONCE_MASK);
-        _rootAndNonce = (uint256(root) & ~NONCE_MASK) | (uint256(nonce) + 1);
     }
 }
