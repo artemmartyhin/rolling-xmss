@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 550" width="1100" height="550" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Gas to verify one post-quantum signature on the EVM without precompiles: hash-based and lattice verifiers">
+<rect width="1100" height="550" fill="#ffffff"/>
+<text x="24" y="38" font-size="22" font-weight="600" fill="#191919">Gas to verify one post-quantum signature on the EVM, without precompiles</text>
+<text x="24" y="62" font-size="14" fill="#666666">Verification plus 16 gas per signature byte. Hash-based: one stand. Lattice: the authors' own build and benchmark. 2026-12-22.</text>
+<rect x="24" y="80" width="14" height="14" rx="3" fill="#257de0"/><text x="44" y="92" font-size="13" fill="#666666">Verification</text>
+<rect x="140" y="80" width="14" height="14" rx="3" fill="#f47230"/><text x="160" y="92" font-size="13" fill="#666666">Signature bytes in calldata</text>
+<line x1="330.0" y1="110" x2="330.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="330.0" y="506" font-size="12" fill="#666666" text-anchor="middle">0k</text>
+<line x1="440.0" y1="110" x2="440.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="440.0" y="506" font-size="12" fill="#666666" text-anchor="middle">100k</text>
+<line x1="550.0" y1="110" x2="550.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="550.0" y="506" font-size="12" fill="#666666" text-anchor="middle">200k</text>
+<line x1="660.0" y1="110" x2="660.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="660.0" y="506" font-size="12" fill="#666666" text-anchor="middle">300k</text>
+<line x1="770.0" y1="110" x2="770.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="770.0" y="506" font-size="12" fill="#666666" text-anchor="middle">400k</text>
+<line x1="880.0" y1="110" x2="880.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="880.0" y="506" font-size="12" fill="#666666" text-anchor="middle">500k</text>
+<line x1="990.0" y1="110" x2="990.0" y2="486" stroke="#e6e6e6" stroke-width="1"/>
+<text x="990.0" y="506" font-size="12" fill="#666666" text-anchor="middle">600k</text>
+<text x="660.0" y="530" font-size="12" fill="#666666" text-anchor="middle">gas</text>
+<text x="318" y="140.0" font-size="14" font-weight="600" fill="#191919" text-anchor="end">rolling-xmss</text>
+<text x="318" y="156.0" font-size="12" fill="#666666" text-anchor="end">hash-based · stateful (1,024 keys) · 700-byte signature</text>
+<rect x="330" y="131.0" width="25.6" height="20" fill="#257de0"><title>rolling-xmss: verification 24,179 gas</title></rect>
+<path d="M357.6,131.0 h7.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-7.3 z" fill="#f47230"><title>rolling-xmss: signature 700 bytes, 11,200 gas</title></path>
+<text x="376.9" y="146.0" font-size="14" font-weight="600" fill="#191919">35,379</text>
+<text x="318" y="186.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">QVault</text>
+<text x="318" y="202.0" font-size="12" fill="#666666" text-anchor="end">hash-based · stateful (1,024 keys) · 916-byte signature</text>
+<rect x="330" y="177.0" width="50.4" height="20" fill="#257de0"><title>QVault: verification 46,759 gas</title></rect>
+<path d="M382.4,177.0 h11.1 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-11.1 z" fill="#f47230"><title>QVault: signature 916 bytes, 14,656 gas</title></path>
+<text x="405.6" y="192.0" font-size="14" font-weight="400" fill="#191919">61,415</text>
+<text x="318" y="232.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">RivaLabs FORS+C</text>
+<text x="318" y="248.0" font-size="12" fill="#666666" text-anchor="end">hash-based · one key per transaction · 2,448-byte signature</text>
+<rect x="330" y="223.0" width="35.4" height="20" fill="#257de0"><title>RivaLabs FORS+C: verification 33,124 gas</title></rect>
+<path d="M367.4,223.0 h38.1 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-38.1 z" fill="#f47230"><title>RivaLabs FORS+C: signature 2,448 bytes, 39,168 gas</title></path>
+<text x="417.5" y="238.0" font-size="14" font-weight="400" fill="#191919">72,292</text>
+<text x="318" y="278.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">leanSphincs-s (SPHINCS-)</text>
+<text x="318" y="294.0" font-size="12" fill="#666666" text-anchor="end">hash-based · stateless · 4,164-byte signature</text>
+<rect x="330" y="269.0" width="43.2" height="20" fill="#257de0"><title>leanSphincs-s (SPHINCS-): verification 40,216 gas</title></rect>
+<path d="M375.2,269.0 h68.3 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-68.3 z" fill="#f47230"><title>leanSphincs-s (SPHINCS-): signature 4,164 bytes, 66,624 gas</title></path>
+<text x="455.5" y="284.0" font-size="14" font-weight="400" fill="#191919">106,840</text>
+<text x="318" y="324.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">Quanta</text>
+<text x="318" y="340.0" font-size="12" fill="#666666" text-anchor="end">hash-based · stateful (1,024 keys) · 2,656-byte signature</text>
+<rect x="330" y="315.0" width="133.7" height="20" fill="#257de0"><title>Quanta: verification 122,440 gas</title></rect>
+<path d="M465.7,315.0 h41.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-41.7 z" fill="#f47230"><title>Quanta: signature 2,656 bytes, 42,496 gas</title></path>
+<text x="519.4" y="330.0" font-size="14" font-weight="400" fill="#191919">164,936</text>
+<text x="318" y="370.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">ZKNOX ETHFALCON</text>
+<text x="318" y="386.0" font-size="12" fill="#666666" text-anchor="end">lattice · Falcon-512 · 1,064-byte signature</text>
+<rect x="330" y="361.0" width="377.6" height="20" fill="#257de0"><title>ZKNOX ETHFALCON: verification 344,168 gas</title></rect>
+<path d="M709.6,361.0 h13.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-13.7 z" fill="#f47230"><title>ZKNOX ETHFALCON: signature 1,064 bytes, 17,024 gas</title></path>
+<text x="735.3" y="376.0" font-size="14" font-weight="400" fill="#191919">361,192</text>
+<text x="318" y="416.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">ZKNOX ETHDILITHIUM</text>
+<text x="318" y="432.0" font-size="12" fill="#666666" text-anchor="end">lattice · ML-DSA-44 · 2,420-byte signature</text>
+<rect x="330" y="407.0" width="533.0" height="20" fill="#257de0"><title>ZKNOX ETHDILITHIUM: verification 485,485 gas</title></rect>
+<path d="M865.0,407.0 h37.6 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-37.6 z" fill="#f47230"><title>ZKNOX ETHDILITHIUM: signature 2,420 bytes, 38,720 gas</title></path>
+<text x="914.6" y="422.0" font-size="14" font-weight="400" fill="#191919">524,205</text>
+<text x="318" y="462.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">WOTS-39 (w = 16)</text>
+<text x="318" y="478.0" font-size="12" fill="#666666" text-anchor="end">hash-based · one-time · 2,144-byte signature</text>
+<rect x="330" y="453.0" width="554.8" height="20" fill="#257de0"><title>WOTS-39 (w = 16): verification 505,230 gas</title></rect>
+<path d="M886.8,453.0 h32.7 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-32.7 z" fill="#f47230"><title>WOTS-39 (w = 16): signature 2,144 bytes, 34,304 gas</title></path>
+<text x="931.5" y="468.0" font-size="14" font-weight="400" fill="#191919">539,534</text>
+</svg>

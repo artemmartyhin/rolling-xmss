@@ -24,4 +24,5 @@ remappings = [
     "quanta/=vendor/quanta/src/",
     "sphincs/=vendor/SPHINCS-/src/keccak/",
     "nicetry/=vendor/NiceTry/src/",
+    "wots39/=vendor/wots39/packages/wots39-contracts/src/",
 ]

@@ -11,3 +11,4 @@ get qvault   https://github.com/regitxx/qvault            3954528
 get quanta   https://github.com/dilukangelosl/quanta      14c2d3d
 get SPHINCS- https://github.com/nconsigny/SPHINCS-        61b63f1
 get NiceTry  https://github.com/RivaLabs-Core/NiceTry     f7ef54c
+get wots39   https://github.com/opus-lux/wots39           169c6e0

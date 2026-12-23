@@ -1,4 +1,4 @@
-# One stand for hash-based signature verifiers on the EVM
+# One stand for post-quantum signature verifiers on the EVM
 
 Every verifier is compiled with the same settings (solc 0.8.28, via_ir, optimizer 200 runs, the settings
 most of these projects ship with) and measured with the same procedure.
@@ -17,9 +17,9 @@ Inputs: valid signatures from each project's own fixtures where they exist (this
 RivaLabs FORS+C). QVault and Quanta ship no fixtures usable here, so they get random chain values and
 random messages, averaged over 64 runs: with a checksum the cost depends only on the digits, and random
 digits walk as many steps as valid signatures do on average. QVault's own published figure (47,795)
-falls inside the measured range (38,516 to 54,641).
+falls inside the measured range (38,936 to 55,061). WOTS-39 (`test/Wots39.t.sol`) is measured the same way.
 
-Results on 2026-12-05. This repository is measured in two parameter sets: its default `l1`, with the
+Results on 2026-12-22. This repository is measured in two parameter sets: its default `l1`, with the
 128-bit hash values that QVault, RivaLabs and leanSphincs also use (Quanta uses 256-bit values), and `ef`,
 with 208-bit values sized by the bounds of ePrint 2025/055. The last column is the least a transaction pays for the
 signature bytes under the Amsterdam rules, 64 gas per byte of calldata, before any verification.
@@ -28,12 +28,14 @@ signature bytes under the Amsterdam rules, 64 gas per byte of calldata, before a
 |---|---|---|---|---|---|
 | rolling-xmss `l1`, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 | 44,800 |
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
-| QVault | stateful | 916 B | 46,339 | 60,995 | 58,624 |
+| QVault | stateful | 916 B | 46,759 | 61,415 | 58,624 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 | 156,672 |
 | leanSphincs-s (SPHINCS-) | stateless | 4,164 B | 40,216 | 106,840 | 266,496 |
 | leanSphincs-f (SPHINCS-) | stateless | 4,660 B | 45,352 | 119,912 | 298,240 |
 | leanSphincs (SPHINCS-) | stateless | 5,684 B | 54,434 | 145,378 | 363,776 |
 | Quanta | stateful | 2,656 B | 122,440 | 164,936 | 169,984 |
+| WOTS-39, w = 16 | one-time, no tree | 2,144 B | 505,230 | 539,534 | 137,216 |
+| WOTS-39, w = 256 | one-time, no tree | 1,088 B | 6,536,457 | 6,553,865 | 69,632 |
 
 Read the last column with care: with a tree of 1,024 keys QVault's signature is shorter than this
 repository's in the `ef` set, because its hash values are 128 bits. At equal hash length (`l1`) it is
@@ -46,7 +48,55 @@ stand again.
 
 ![Gas to verify one hash-based signature on the EVM](../docs/img/bench.png)
 
-The chart is drawn by `tools/bench_chart.py` from the table above.
+The charts are drawn by `tools/bench_chart.py` from the tables on this page.
 
 These schemes do different jobs: stateless signatures solve a harder problem than stateful ones.
 With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this repository's `l1` set in 23,984.
+
+## Lattice verifiers
+
+The fastest Solidity verifiers of the NIST lattice schemes that I could find, measured on 2026-12-22.
+They need solc 0.8.30 and their own build settings (via_ir, 1,000,000 optimizer runs), so they are not
+compiled with the stand's settings: each figure is what the project's own benchmark prints on this
+machine, built the way its authors ship it. That is the most favourable setting for them.
+
+    sh lattice.sh          # clones the two projects at the measured commits and runs their benchmarks
+
+| Verifier | Scheme | Signature as the verifier takes it | Verify | Verify + 16 gas per signature byte | Signature bytes at 64 gas |
+|---|---|---|---|---|---|
+| ZKNOX ETHFALCON, `ZKNOX_falcon8` | Falcon-512 | 1,064 B | 344,168 | 361,192 | 68,096 |
+| ZKNOX ETHFALCON, `ZKNOX_falcon1024` | Falcon-1024 | 2,088 B | 645,502 | 678,910 | 133,632 |
+| ZKNOX ETHDILITHIUM, `ZKNOX_dilithium` | ML-DSA-44 | 2,420 B | 485,485 | 524,205 | 154,880 |
+| ZKNOX ETHDILITHIUM, `ZKNOX_dilithium65` | ML-DSA-65 | 3,309 B | 594,655 | 647,599 | 211,776 |
+| ZKNOX ETHDILITHIUM, `ZKNOX_dilithium87` | ML-DSA-87 | 4,627 B | 824,268 | 898,300 | 296,128 |
+| Fireblocks `MLDSA44Verifier` | ML-DSA-44 | 2,420 B | 1,226,311 (authors' figure) | 1,265,031 | 154,880 |
+
+Notes:
+
+* The projects' own READMEs give 340,168 for Falcon-512 and 465,544 for ML-DSA-44 (a mean over 100
+  signatures). The figures above are single known-answer vectors and are a few percent higher.
+* Falcon: the verifier takes the signature expanded, a 40-byte salt and 512 coefficients of 16 bits. The
+  compressed form of the standard is 666 bytes; decompressing it on chain costs about 548,000 gas more in
+  the same benchmark. The public key is another 1,024 bytes, passed in calldata or kept in contract code.
+* ML-DSA: the generic verifiers take the expanded public key in calldata, about 21,000 bytes for ML-DSA-44,
+  which is not in the table. The project has a key-specific variant that stores the key once instead.
+* All of these verifiers call a helper contract with a hand-written Keccak permutation for SHAKE256.
+* Fireblocks' tests need the project's Python environment and were not rerun; its figure is quoted from
+  its README. ZKNOX's ML-DSA-44 verifier builds on the same helper and is cheaper.
+
+![Gas to verify one post-quantum signature on the EVM, without precompiles](../docs/img/bench_pq.png)
+
+## What the comparison says
+
+Verification of a signature of this repository's default set costs 24,179 gas. The cheapest lattice
+verifier found, Falcon-512, costs 344,168: 14 times more. With the signature bytes at 16 gas each the
+ratio is 10; with the bytes at the 64 gas floor of the Amsterdam rules it is 6.
+
+This is a statement about the EVM as it is, without precompiles. Draft EIPs propose precompiles for Falcon
+and ML-DSA. With a precompile verification costs a few thousand gas and the price of a transaction is its
+bytes: a Falcon-512 signature is 666 bytes, an ML-DSA-44 signature 2,420, a signature of this account 572.
+
+Not measured, and why:
+
+* Stork Wallet: announced as proprietary, no repository with contracts and no gas figures published.
+* Project Eleven's Quantum Vault: the public repository holds a web application, no contracts.

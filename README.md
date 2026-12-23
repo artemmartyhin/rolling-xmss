@@ -134,6 +134,13 @@ measured in one stand, is in [bench/](bench/README.md). This repository appears 
 
 ![Gas to verify one hash-based signature on the EVM](docs/img/bench.png)
 
+The same page compares it with the fastest Solidity verifiers of the lattice schemes, built the way their
+authors ship them. Without a precompile the cheapest of them, Falcon-512, verifies in 344,168 gas, 14
+times more. With a precompile the price of a post-quantum transaction is its signature bytes: 666 for
+Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
+
+![Gas to verify one post-quantum signature on the EVM, without precompiles](docs/img/bench_pq.png)
+
 ## Layout
 
 | Path | What |
