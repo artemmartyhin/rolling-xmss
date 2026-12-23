@@ -98,13 +98,28 @@ produce signatures this account accepts, and it refuses the old wallet files by 
 
 ## If a wallet file is lost
 
-    signer wallet-restore wallets/hot.json hot 2 <skSeed> <pubSeed> <account nonce on chain>
+    signer wallet-restore wallets/hot.json hot 2 <skSeed> <pubSeed> <nonce> <key> whole
     signer wallet-restore wallets/recovery.json recovery <skSeed> <pubSeed>
+
+The seeds are what `signer wallet-export <file>` prints: do that when the wallet is made and keep the
+output offline. A sealed wallet cannot be rebuilt from anything else. `-` in place of `<skSeed>` asks for
+it without echo, so that it stays out of the shell history.
+
+`<nonce>` and `<key>` are the account's `keyState()`. The wallet derives its own key for that transaction
+number and refuses to be restored unless the two are equal, so a mistyped number cannot leave the tree
+that is really in force looking unused.
+
+The last argument is the wallet's share of every tree. `whole` is right for a wallet that was never
+split. A wallet that was one half of a `wallet-split` must be restored with the two numbers that command
+printed, for example `2 2`: restored as `whole` it would use the leaves of the other device.
 
 The seeds say which keys exist, not which of them have signed. A restored hot wallet treats every key of
 the current tree as used and refuses to sign until the account's nonce moves, which takes one `recover`
 signed by the recovery wallet. The recovery wallet has nothing to reconstruct: its key is FORS, which
 signs from the seed alone.
+
+A wallet file written before the integrity code existed is refused. `signer wallet-upgrade <file>` gives
+it one; run it only on a file you know to be yours and unchanged.
 
 After each operation the root stored in the account equalled the root the wallet computes for the next
 tree, and the account paid for its own gas from its balance.
@@ -140,8 +155,10 @@ What the wallet does to keep a one-time key from signing twice:
 
 * it writes its state, and flushes it, before a signature leaves the process;
 * it returns the stored signature for a message it has already signed;
-* its state carries an integrity code keyed by the secret, so a file edited by hand or damaged is refused;
-* a lock file keeps two signer processes from using one wallet at the same moment;
+* its state carries an integrity code keyed by the secret, so a file edited by hand or damaged is refused,
+  and so is a file that carries none;
+* an operating system lock keeps two signer processes from using one wallet at the same moment. It ends
+  with the process, so there is never a stale lock to delete;
 * if the account is ahead of the wallet by more than its own signatures explain, it stops and says so.
   That happens after a recovery, and it would also happen if a copy of the file signed elsewhere.
   `wallet-adopt <file> <chainNonce>` continues after you have confirmed which it was;
@@ -149,7 +166,8 @@ What the wallet does to keep a one-time key from signing twice:
   derives. The script below passes it.
 
 Two devices: `signer wallet-split wallets/hot.json wallets/second.json` gives the upper half of the leaves
-of every tree to the new file and keeps the lower half. With 4-leaf trees each device then has two
+of every tree to the new file and keeps the lower half. It prints which leaves each file owns; write that
+down with the seeds, because restoring a lost half needs it. With 4-leaf trees each device then has two
 different messages per transaction, and the two can sign at the same moment without ever choosing the
 same key. A plain copy of the file gives no such guarantee and must not be used to sign.
 

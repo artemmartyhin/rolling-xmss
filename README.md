@@ -123,7 +123,7 @@ parameters from their own code:
 | `execute` through a clone (direct account: 67,297 / 69,797) | 70,429 | 73,429 |
 | `handleOps` through a clone, steady state | 116,931 | 140,231 |
 
-A clone pays about 3,100 gas per transaction for the delegate call. Its address is known before it exists.
+A clone pays 3,100 to 4,300 gas per transaction for the delegate call. Its address is known before it exists.
 
 Recovery, the stateless path: a FORS signature is 3,352 bytes and `recover` costs 156,340 gas as a whole
 transaction (236,440 under Amsterdam rules, which is its calldata floor). With `ef` the signature is
@@ -138,7 +138,7 @@ the next tree, 3,800 to find the randomizer, 2,400 to sign. A design with one tr
 project reports for a Ledger Nano S+, that is about 1.4 seconds per transaction against 90 seconds of
 key generation. This is an estimate from hash counts, not a measurement on a device.
 
-Verification alone is 25k gas (27.5k with `ef`). A comparison with other hash-based verifiers, all
+Verification alone, in a tree of 1,024 keys, is 24,179 gas (26,498 with `ef`). A comparison with other hash-based verifiers, all
 measured in one stand, is in [bench/](bench/README.md). This repository appears twice: with the default
 128-bit hash values, the length most of the other projects use, and with the 208-bit values of `ef`.
 
@@ -174,7 +174,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one stand for comparing verifiers |
-| `audits/` | Slither and Aderyn reports with a triage of every finding |
+| `audits/` | Slither and Aderyn reports of 3 December 2026 with a triage of every finding. They predate the frame-transaction code |
 | `src/reference/`, `test/reference/` | the starting point: plain WOTS+ with checksum chains and 32-byte hashes, XMSS and an account on top, written the obvious way. Kept as the baseline: an `execute` of that account costs 468,450 gas |
 
 ## Run
@@ -187,21 +187,25 @@ The account tests call the signer through FFI, so it has to be built first.
 Switching the parameter set:
 
     python tools/profile.py ef
-    cd signer && cargo build --release && ./target/release/signer ts-vectors ../test/vectors && cd ..
+    cd signer && cargo build --release && cd ..
+    ./signer/target/release/signer ts-vectors test/vectors
+    ./signer/target/release/signer fors-vectors test/vectors
+    forge script script/FramesFixture.s.sol
     forge test
 
 `python tools/profile.py l1` restores the default. `--tries N` sets the signer's expected tries to 2^N.
 
 ## Checks
 
-    forge fmt --check src/libraries src/accounts src/factory src/interfaces test/unit test/integration test/utils bench/test script
-    forge lint src/accounts src/libraries src/interfaces src/factory
+    forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
+    forge lint src/accounts src/libraries src/verifiers src/interfaces src/factory
     python tools/formal.py            # symbolic checks of the account's logic (needs halmos)
     python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
     python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
     python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
 
-Static analysis reports and the reasoning for every accepted finding are in [audits/](audits/README.md).
+Static analysis reports of an earlier version of the code, with the reasoning for every accepted finding,
+are in [audits/](audits/README.md). They predate the frame-transaction account and its verifiers.
 
 ## Known gaps
 
@@ -211,7 +215,7 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * The signer's wallet is a command-line tool, not a product. It seals the secret under a password, signs
   its state so that an edited file is refused, locks the file while signing, reports when the account
   moved without it, and can be split so that two devices never share a one-time key. What it cannot
-  do is in the last item of this list. There is no hardware signer.
+  do is in the item on stateful signing below. There is no hardware signer.
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM, not with a bundler:
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. The EIP-8141 variant runs on the executable specification of that EIP's devnet, not on a
@@ -230,7 +234,9 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * The scheme is stateful for everyday use. A raw copy of a wallet file, or an old backup put back, signs
   with the same one-time keys as the original, and so can a bug in the signer; nothing on chain can
   prevent that. Two devices are safe only when the second file was made with `wallet-split`. Losing the
-  wallet file is not in this class: `signer wallet-restore` rebuilds it from the seeds, the rebuilt
-  wallet assumes every key of the current tree was used, and one `recover` moves the account on.
+  wallet file is not in this class: `signer wallet-restore` rebuilds it from the seeds, which
+  `wallet-export` prints for writing down. The rebuilt wallet checks its transaction number against the
+  key in force on chain, assumes every key of the current tree was used, and one `recover` moves the
+  account on. A wallet that was one half of a split must be restored with the leaves it owned.
 * The recovery key keeps full strength for 16 recoveries (128 bits; 112 at 32, 96 at 64). There is no way
   yet to replace it with a fresh one.

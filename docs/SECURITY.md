@@ -194,7 +194,8 @@ to grind can already exploit fractions far below one in a thousand. The rule sta
 ## 7. What was not checked
 
 * The composition argument of deviation 1 and the effect of deviation 2 on the SM-rTCR bound.
-* Side channels and fault attacks on the signer. The wallet keeps its secret seed in a plain file.
+* Side channels and fault attacks on the signer. The wallet seals its secret seed under a password only
+  if one is given; without one the seed is in the file in the clear. Nothing is wiped from memory.
 * Whether the Table 1 heuristics, proved for random oracles, hold for truncated keccak256 with these
   input layouts. The paper itself calls them heuristics.
 * Anything by a person other than the author.

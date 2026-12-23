@@ -1,20 +1,14 @@
 out/
 cache/
+out-formal/
+cache-formal/
 signer/target/
 broadcast/
+execution-specs/
+__pycache__/
+.venv/
 .env
 .vscode/
 
-# draft of a forum post, kept local until it is posted
-docs/ethresearch_draft.md
-
-# the original exercise notes (Russian), kept local
-docs/notes/
-
 # wallet files hold secret seeds
 wallets/
-broadcast/
-docs/outreach.md
-__pycache__/
-out-formal/
-cache-formal/

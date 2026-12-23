@@ -1,4 +1,3 @@
-'forge config --json' running
 **THIS CHECKLIST IS NOT COMPLETE**. Use `--show-ignored-findings` to show all the results.
 Summary
  - [assembly](#assembly) (10 results) (Informational)

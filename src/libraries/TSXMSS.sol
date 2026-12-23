@@ -55,8 +55,9 @@ import {
 ///      The library checks one signature. It does not know which leaves were used before: one-time use
 ///      is the caller's job.
 ///
-///      Measured alternative, base 8 (43 chains, target 196, 16-byte values): verification 23.0k instead
-///      of 28.3k at h = 10, signature 868 instead of 692 bytes, whole transaction only 2.4k cheaper.
+///      Alternative that was measured on an earlier version of this verifier and not taken: base 8
+///      (43 chains, target 196, 16-byte values) saved about 5k gas of verification and cost 176 more
+///      signature bytes. At 64 gas per calldata byte the bytes cost more than the hashing saves.
 library TSXMSS {
     /// @dev Bytes per hash value.
     uint256 internal constant N = TS_N;

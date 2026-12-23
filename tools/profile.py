@@ -77,6 +77,8 @@ def parse(args):
         LOG_K = int(args[i + 1])
         del args[i:i + 2]
     kind = args[0] if args else "l1"
+    if kind not in ("l1", "ef"):
+        sys.exit(f"unknown profile {kind!r}: the profiles are l1 and ef")
     ll = int(args[1]) if len(args) > 1 else DEFAULT_LIFETIME
     p = l1(ll) if kind == "l1" else ef(ll)
     name = kind if ll == DEFAULT_LIFETIME else f"{kind}{ll}"

@@ -22,7 +22,8 @@ import {IAccount, PackedUserOperation} from "../interfaces/IAccount.sol";
 ///      There is deliberately no ERC-1271 `isValidSignature`. Signing an off-chain message would spend a
 ///      leaf that no transaction ever burns, and the same leaf would then sign the next operation.
 ///
-///      Not audited. Tested against a mock EntryPoint only.
+///      Not audited. Tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where the
+///      author called `handleOps` himself: no bundler has simulated an operation of this account.
 contract RollingAccount4337 is RollingAccount, IAccount {
     /// @dev ERC-4337 return value for a signature that does not verify.
     uint256 private constant SIG_VALIDATION_FAILED = 1;
