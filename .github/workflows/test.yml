@@ -43,7 +43,7 @@ jobs:
       - name: Check formatting
         run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script earlier/TreeAccount.sol test/earlier/TreeAccount.t.sol
 
-      - name: Lint the contracts: every remaining warning carries its reason in the source
+      - name: Lint the contracts, where every remaining warning carries its reason in the source
         run: forge lint src/accounts src/libraries src/verifiers src/interfaces src/factory --deny warnings
 
       - name: Test, and hold every measured figure to the snapshot in gas/
