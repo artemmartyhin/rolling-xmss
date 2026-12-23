@@ -41,8 +41,9 @@ script = "test/formal"
 out = "out-formal"
 cache_path = "cache-formal"
 ffi = false
-# The frame-transaction account calls the verifiers from view functions, which the recording oracles are not.
-skip = ["src/accounts/RollingAccountFrames.sol"]
+# The frame-transaction account and its proof verifiers are outside the symbolic checks: the verifiers
+# read sizes the stubs do not have, and the account's frame path is tested on the executable specification.
+skip = ["src/accounts/RollingAccountFrames.sol", "src/verifiers/*.sol"]
 remappings = [
     "src/libraries/TSXMSS.sol=test/formal/stubs/TSXMSS.sol",
     "src/libraries/TSFORS.sol=test/formal/stubs/TSFORS.sol",

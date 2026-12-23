@@ -1,75 +1,121 @@
 # The account as a sender of frame transactions (EIP-8141)
 
-**Status: runs on the executable specification of the frames devnet.** Eleven frame transactions sent by
-this account, signed by the Rust signer, are processed by `ethereum/execution-specs` at tag
-`tests-frames-devnet@v1.0.0` (branch `devnets/frames/1`) with the expected receipts and post-state. Not run
-on a client or a network. The EIP is a draft and has changed between devnet releases.
+**Status: runs on the executable specification of the Bogota devnet.** Fourteen frame transactions sent by
+this account, signed by the Rust signer, are processed by `ethereum/execution-specs` at commit `4e1f4b2`
+(branch `devnets/bogota/3`, 7 December 2026) with the expected receipts and post-state. Not run on a client
+or a network. The EIP is a draft and has changed between devnet releases; the text of the EIP has moved
+again since this commit, see [What the current text changes](#what-the-current-text-changes).
 
-| Transaction | Whole transaction | VERIFY frame | Roll frame |
-|---|---|---|---|
-| validation, roll, one call to a contract | 69,445 gas | 32,433 | 10,911 |
-| validation, roll, an ETH transfer | 75,469 | 32,433 | 10,911 |
-| recovery: validation by the stateless key, roll | 230,330 | 56,128 | 14,384 |
+| Transaction | Whole transaction | Proof frame | VERIFY frame | Roll frame |
+|---|---|---|---|---|
+| proof, validation, roll, one call to a contract | 75,998 gas | 29,500 | 7,881 | 10,933 |
+| proof, validation, roll, an ETH transfer | 81,998 | 29,500 | 7,881 | 10,933 |
+| recovery: proof by the stateless key, validation, roll | 236,785 | 53,000 | 5,375 | 14,340 |
 
-The EIP's public mempool cap on validation is 100,000 gas; the everyday validation uses a third of it and
-the recovery a little over half. For comparison, under the rules of the Amsterdam upgrade a direct
-`execute` of the same account costs 69,797 gas and needs somebody else to send it, and a user operation
-through the ERC-4337 EntryPoint costs 135,899. A frame transaction is sent and paid for by the account
-itself and costs about what the bare call does.
+Two more transactions run in the same test for comparison, each making the same call to a contract:
+
+| Sender | Signature in the transaction | Whole transaction |
+|---|---|---|
+| an account without code, secp256k1 | 65 bytes | 21,809 gas |
+| **this account** | **572 bytes**, 604 with the seed and root in front | **75,998** |
+| an account that accepts one leanSPHINCS key, checked by the protocol's own verifier | 7,740 bytes | 513,009 |
+
+leanSPHINCS is the post-quantum scheme the EIP builds in. Its verification is cheap, 13,200 gas at this
+commit, and the transaction pays for the bytes: the calldata floor of 64 gas per byte binds. This account
+costs a seventh of that, and three and a half times what an ECDSA account costs.
+
+A direct `execute` of the same account costs 69,797 gas under the rules of the Amsterdam upgrade and needs
+somebody else to send it, and a user operation through the ERC-4337 EntryPoint costs 135,899. A frame
+transaction is sent and paid for by the account itself.
+
+## How a signature reaches the account
+
+A frame transaction carries its signatures in `PROOF` frames at the front of the frame list. A proof frame
+proves a claim `(verifier, key, msg)`: the verifier, the frame's target, accepted a proof for the key and
+the message. A zero message stands for the transaction's signature hash. The proof is left out of the
+signature hash, which commits only to its length.
+
+The verifier is either one the protocol builds in, or a contract. A contract verifier runs in the *pure
+context*: it sees its calldata, `key | msg | proof`, and nothing else. No storage, no caller, no calls
+except to precompiles. So everything that decides which signatures count has to be in the 32-byte key.
+
+`TSXMSSProofVerifier` is such a contract:
+
+    proof = seed | root | TS-XMSS signature
+    key   = keccak256(seed, root, height, tree)
+
+The height is the length of the authentication path and the tree is the one the signing leaf belongs to.
+A key therefore names one tree of one account. The account computes the same key from its storage and asks,
+with the `HASCLAIM` instruction, whether the transaction proves it.
+
+The proof frame is charged its whole execution budget, whatever the verifier uses. The test signature needs
+28,922 gas (3,000 of it the verifier's cold access) and signatures differ by a few hundred gas with the
+digits of the message, so the budget is 29,500. A wallet can run the verifier on its signature before
+sending and sign again if the budget does not cover it.
 
 ## The problem
 
 Every other path of the account rolls its key in the same step that checks the signature. A frame
-transaction separates the two. Validation happens in a `VERIFY` frame, which the protocol runs as a static
-call: it may read the sender's storage and approve, and nothing else. An account with a one-time key
-cannot mark the key as used there.
-
-The EIP's public mempool rules say the same from the other side: no state writes during validation.
+transaction separates the two. Proof frames are pure, and validation happens in a `VERIFY` frame, which the
+protocol runs as a static call: it may read the sender's storage and approve, and nothing else. An account
+with a one-time key cannot mark the key as used there.
 
 ## The design
 
+    frame 0      PROOF   to the proof verifier, data key | 0 | seed | root | signature
     frame k      VERIFY  to the account, data validateFrame()
     frame k+1    SENDER  to the account, data roll(nextRoot)
     frame k+2…   SENDER  the calls themselves
 
-The `VERIFY` frame checks the signature of the transaction's signature hash under the key in force, and
-refuses to approve unless the next frame is a roll that is certain to take effect:
+The `VERIFY` frame tests for the claim of the key in force over the signature hash, and refuses to approve
+unless the next frame is a roll that is certain to take effect:
 
 * a `SENDER` frame whose target is the account, calling `roll` with one argument;
-* with at least 50,000 execution gas, several times the 10,911 the roll uses;
+* carrying no value: `roll` takes none, so the frame would revert;
+* with at least 50,000 execution gas, several times the 10,933 the roll uses;
 * not part of an atomic batch, where a later frame failing would undo it;
-* in a transaction without `POST_TX` frames, whose failure undoes every frame.
+* in a transaction without `ASSERT` frames (EIP-7906), one of which failing undoes every frame after the
+  approval.
 
 `VERIFY` frames between the two are skipped, so a sponsor's payment approval can sit there.
 
 The next key is in the data of the roll frame, and the signature hash covers every frame. So the next key
 is signed, the calls are signed, and the chain, the account and the protocol nonce are signed, without the
-account hashing any of it again.
+account hashing any of it.
 
 The result is the property the other paths have: **an accepted signature always moves the account to the
 next key, whatever the calls after it do.** The roll runs before the calls and outside any batch.
 
-What this buys beyond compatibility: the calls are made by the protocol with the account as the caller.
-There is no `execute` wrapper, a batch is just more frames, and the EIP's atomic batches and sponsors work
-unchanged.
+Recovery has the same shape with `TSFORSProofVerifier`, `validateRecoveryFrame()` and
+`rollByRecovery(newRoot)`, and one more rule: the roll must be the last frame. The recovery key can install
+a key. It cannot make the account call anything.
 
-Recovery has the same shape, `validateRecoveryFrame()` then `rollByRecovery(newRoot)`, with one more rule:
-the roll must be the last frame. The recovery key can install a key. It cannot make the account call
-anything.
+## Two mistakes in the earlier version of this list
 
-The signature is entry 0 of the transaction's `signatures` list with the `ARBITRARY` scheme. The protocol
-leaves its bytes out of the signature hash and does not interpret them.
+The list above is short, and the first version of it, written against the devnet release of October 2026,
+was wrong twice. Both are fixed; they are recorded here because they are the argument of the last section.
+
+* **Value on the roll frame.** The check did not look at the frame's value. A roll frame that carries one
+  wei reverts, because `roll` is not payable. The transaction stays valid, the nonce is used and the key
+  does not move. Confirmed on the executable specification before the fix; `roll_with_value` in the test is
+  the same transaction, now refused.
+* **A mode number that changed its meaning.** The frame that can undo the execution was `POST_TX`, mode 3.
+  In the current specification mode 3 is `PROOF`, and the frame that undoes the execution is `ASSERT`,
+  mode 4. A port that kept the constant would have checked the wrong thing without any test failing,
+  because the stand-in used in the local tests is written from the same assumptions as the account.
 
 ## The pieces
 
 | File | What |
 |---|---|
 | `src/accounts/RollingAccountFrames.sol` | the account: the two validation functions, the two roll functions |
-| `frames/FrameEnv.yul`, `frames/FrameEnv.bin` | the frame opcodes behind an ordinary call, 173 bytes. Solidity cannot emit them, so the account reads the transaction with a static call to this contract and approves with a delegate call to it |
+| `src/verifiers/TSXMSSProofVerifier.sol`, `TSFORSProofVerifier.sol` | contract verifiers for proof frames: everyday signatures and the recovery key |
+| `src/libraries/FrameClaims.sol` | the claim keys and the signed digests, shared by the account and the verifiers |
+| `frames/FrameEnv.yul`, `frames/FrameEnv.bin` | the frame opcodes behind an ordinary call, 180 bytes. Solidity cannot emit them, so the account reads the transaction with a static call to this contract and approves with a delegate call to it |
 | `test/utils/MockFrameEnv.sol` | a stand-in for `FrameEnv` in a local EVM, which has no frame opcodes |
-| `test/unit/RollingAccountFrames.t.sol` | 15 tests of the account's decisions against the stand-in |
-| `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of both contracts, built with the test keys |
-| `frames/test_rolling_account_frames.py` | 11 frame transactions for the test framework of `ethereum/execution-specs` |
+| `test/unit/RollingAccountFrames.t.sol` | 23 tests: the account's decisions against the stand-in, and the two verifiers called directly |
+| `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of the four contracts, built with the test keys |
+| `frames/test_rolling_account_frames.py` | 14 frame transactions of this account and 2 for comparison, for the test framework of `ethereum/execution-specs` |
 
 `FrameEnv.bin` is the output of
 
@@ -82,49 +128,84 @@ with solc 0.8.28.
     cd signer && cargo build --release && cd ..
     forge script script/FramesFixture.s.sol            # writes frames/fixture.json
 
-    git clone --depth 1 --branch tests-frames-devnet@v1.0.0 https://github.com/ethereum/execution-specs
-    cp frames/test_rolling_account_frames.py execution-specs/tests/bogota/eip8141_frame_transactions/
-    cd execution-specs && uv sync
+    git clone --branch devnets/bogota/3 https://github.com/ethereum/execution-specs
+    cd execution-specs && git checkout 4e1f4b2
+    cp ../frames/test_rolling_account_frames.py tests/bogota/eip8141_frame_transactions/
+    uv sync
     ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota \
         tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py
 
-The test places `FrameEnv` and the account in the pre-state, builds each transaction, asks the signer for
-a signature of the digest of its signature hash, and lets the specification process it. CI does the same.
+The test places `FrameEnv`, the two verifiers and the account in the pre-state, builds each transaction,
+asks the signer for a signature of the digest of its signature hash, and lets the specification process it.
+CI does the same.
 
 | Case | Expected |
 |---|---|
 | a call; an ETH transfer | every frame succeeds, the key has rolled, the transfer arrived |
 | the call after the roll reverts | the transaction stays valid, that frame fails, the key has rolled |
-| bad signature; a key of another tree | invalid transaction |
-| no roll frame; roll inside an atomic batch; roll with 49,999 gas; roll aimed at another contract | invalid transaction |
+| bad signature; a proof by a key of another tree; the key in force "proved" by a verifier that accepts everything | invalid transaction |
+| no roll frame; roll inside an atomic batch; roll with 49,999 gas; roll with value; roll aimed at another contract; an `ASSERT` frame at the end | invalid transaction |
 | recovery | the key has rolled, `Recovered` is logged |
 | recovery with a transfer after the roll | invalid transaction |
 
 ## What is tested and what is not
 
 On the executable specification: everything in the table above, which exercises every frame opcode
-`FrameEnv` uses, the approval, and the account's rules about the roll frame.
+`FrameEnv` uses, the proof frames with both verifiers in the pure context, the approval, and each of the
+account's rules about the roll frame.
 
 In a local EVM with a stand-in for `FrameEnv` (`test/unit/RollingAccountFrames.t.sol`): the same decisions
-and a few more, such as a sponsored transaction where the account approves execution only, a transaction
-with a `POST_TX` frame, and a signature that is dead after the roll.
+and a few more, such as a sponsored transaction where the account approves execution only, and the
+verifiers against wrong keys, wrong messages and malformed proofs.
 
 Not tested:
 
 * **No client and no network.** The specification is the reference the clients are tested against, but it
   is not one of them.
-* **The mempool rules** (which opcodes and storage a validation may touch) are followed by construction:
-  validation reads the account's own storage and calls the account and one stateless contract. The
-  specification checks consensus, not mempool policy, and no node has checked it.
-* **A sponsored transaction and a `POST_TX` frame** are covered only against the stand-in.
+* **A sponsored transaction** is covered only against the stand-in.
 * **The symbolic checks** of `docs/FORMAL.md` do not cover this contract.
+
+## What the public mempool admits
+
+The EIP's public mempool rules are narrower than its consensus rules, and under the current text this
+account does not pass them:
+
+* proof frames must target a verifier the protocol builds in. A contract verifier, however small, is valid
+  in a block and is not propagated;
+* the sender's `VERIFY` frame may call nothing but precompiles. This account calls `FrameEnv`, because
+  Solidity cannot emit the frame opcodes. An account written in Yul would not need the call; the first rule
+  would still exclude it.
+
+So today a transaction of this account reaches a block through a builder or a private pool, not through
+public gossip. The only post-quantum signature the public mempool carries is leanSPHINCS, at the price in
+the table at the top.
+
+## What the current text changes
+
+The text of the EIP on 23 December 2026 differs from the executable specification used here. Read, not run:
+
+* a claim is `k | m | key | msg` with lengths from 32 to 64 bytes, and the signature hash can be 40 bytes;
+  the verifiers here take the fixed 32-byte form;
+* `TXPARAM` no longer returns the signature hash; `HASCLAIM` takes a zero message for it;
+* the intrinsic cost is 9,000 instead of 12,000, and the floor counts the whole encoded frame;
+* leanSPHINCS signatures are 6,772 bytes, verified for 23,500 gas, with a floor of 48 gas per proof byte.
+  By the formulas of the text that brings the leanSPHINCS transaction above to about 345,000 gas and this
+  account's to about 73,000. Estimates, not measurements.
 
 ## Open questions this raises for the EIP
 
 * Stateful signature schemes need a write that is tied to validation. Here it is a frame the validation
-  insists on. That works, but each account has to get the "certain to take effect" conditions right, and
-  they depend on details of other EIPs in the bundle (atomic batches, `POST_TX`). A flag on a frame that
-  says "this frame must succeed or the transaction is invalid" would make the pattern safe by construction.
-* The protocol nonce and the account's transaction number advance together but are stored twice. With
-  keyed nonces (EIP-8250) an account could take its position from the protocol's nonce and store only the
-  root.
+  insists on. That works, but each account has to get the "certain to take effect" conditions right, they
+  depend on other EIPs in the bundle (atomic batches, `ASSERT` frames), and this repository got them wrong
+  twice. A flag that makes a transaction invalid when a later frame fails would break the split between
+  validation and execution, which is the wrong price. A read-only fact would be enough: one bit, computed by
+  the protocol, that says no other frame can undo this one.
+* The validation prefix already keeps its effects when an `ASSERT` frame fails. A roll frame placed before
+  the payment approval would be inside it. The mempool rules do not allow that shape.
+* A tree whose leaves are indexed by the protocol's nonce needs no write and no roll frame: the nonce the
+  protocol increments is what spends the leaf. It costs a longer authentication path in every signature
+  and a few leaves per nonce, because replacing a pending transaction signs the same nonce again. Not built
+  here yet.
+* A 572-byte signature that verifies for 26,000 gas in the EVM cannot use the public mempool, and a
+  7,740-byte one can. Whether pure-context contract verifiers under a gas cap could be admitted is the
+  question this account has the most interest in.

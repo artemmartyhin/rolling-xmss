@@ -25,7 +25,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
 
       - name: Check formatting
-        run: forge fmt --check src/libraries src/accounts src/factory src/interfaces test/unit test/integration test/utils bench/test script
+        run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
 
       - name: Test
         run: forge test -vv
@@ -59,15 +59,17 @@ jobs:
 
       - uses: foundry-rs/foundry-toolchain@v1
 
-      - name: Build the account and FrameEnv for the specification test
+      - name: Build the account, the proof verifiers and FrameEnv for the specification test
         run: forge script script/FramesFixture.s.sol
 
       - uses: astral-sh/setup-uv@v5
 
       - name: Send frame transactions from the account through ethereum/execution-specs
         run: |
-          git clone --depth 1 --branch tests-frames-devnet@v1.0.0 https://github.com/ethereum/execution-specs
-          cp frames/test_rolling_account_frames.py execution-specs/tests/bogota/eip8141_frame_transactions/
+          git init -q execution-specs
           cd execution-specs
+          git fetch -q --depth 1 https://github.com/ethereum/execution-specs 4e1f4b2e6ffb207fdbb9dc57d4ceff126554f173
+          git checkout -q FETCH_HEAD
+          cp ../frames/test_rolling_account_frames.py tests/bogota/eip8141_frame_transactions/
           uv sync
           ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py

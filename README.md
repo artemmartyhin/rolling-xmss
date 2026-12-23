@@ -99,9 +99,11 @@ account is `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`: 154,516, 93,080 and 369
 Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 As the sender of an EIP-8141 frame transaction (experimental, measured on the executable specification
-of the frames devnet, see [frames/README.md](frames/README.md)) the account pays for itself and needs no
-EntryPoint: 69,445 gas for validation, the key roll and one call, of which validation is 32,433 against a
-mempool cap of 100,000.
+of the Bogota devnet, see [frames/README.md](frames/README.md)) the account pays for itself and needs no
+EntryPoint: 75,998 gas for the signature's proof frame, validation, the key roll and one call. On the same
+specification the same call costs 21,809 gas from an ECDSA account and 513,009 from an account on
+leanSPHINCS, the post-quantum scheme the EIP builds in. The EIP's public mempool admits only built-in
+verifiers, so today this account's frame transactions need a builder or a private pool.
 
 Creating an account. Deploying the full contract costs about 1.6 million gas under the old rules and
 11 million under Amsterdam's. `RollingAccountFactory` makes 130-byte clones instead, which read their
@@ -151,7 +153,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `src/accounts/RollingAccount.sol` | account with one small tree per transaction, batches and a stateless recovery key |
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
-| `src/accounts/RollingAccountFrames.sol`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. Runs on the executable specification of the frames devnet: 69,445 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
+| `src/accounts/RollingAccountFrames.sol`, `src/verifiers/`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. Runs on the executable specification of the Bogota devnet: 75,998 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
 | `src/accounts/TreeAccount.sol` | earlier design: one tree of 2^h leaves, leaf counter, explicit rotation |
@@ -205,7 +207,8 @@ Static analysis reports and the reasoning for every accepted finding are in [aud
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM, not with a bundler:
   the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
   simulator. The EIP-8141 variant runs on the executable specification of that EIP's devnet, not on a
-  client or a network.
+  client or a network, and the public mempool rules of the EIP's current text do not admit it: they allow
+  only the protocol's own signature verifiers.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.
 * The symbolic checks cover the account's logic for any verifier. The verifiers themselves, the Yul that
   hashes, are tested and compared across three implementations, not proved.

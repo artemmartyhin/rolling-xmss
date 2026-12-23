@@ -1,10 +1,10 @@
 """
 RollingAccountFrames as the sender of EIP-8141 frame transactions, run on the
-executable specification of the frames devnet.
+executable specification of the Bogota devnet.
 
 This file belongs to the rolling-xmss repository. It is copied into
 `tests/bogota/eip8141_frame_transactions/` of ethereum/execution-specs
-(branch `devnets/frames/1`) and filled there, see frames/README.md.
+(branch `devnets/bogota/3`) and filled there, see frames/README.md.
 
 Environment:
     ROLLING_XMSS   path of the rolling-xmss checkout; it must hold
@@ -16,7 +16,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import List
+from typing import Callable, List
 
 import pytest
 from execution_testing import (
@@ -24,10 +24,11 @@ from execution_testing import (
     Address,
     Alloc,
     Bytes,
+    Conditional,
     Frame,
     FrameReceipt,
-    FrameSignature,
-    Hash,
+    LeanSphincsKey,
+    Op,
     StateTestFiller,
     Transaction,
     TransactionException,
@@ -41,7 +42,8 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
 
 pytestmark = [
     pytest.mark.valid_from("Bogota"),
-    # the account's code holds the address of FrameEnv, so both sit at fixed addresses
+    # the account's code holds the addresses of FrameEnv and of the
+    # verifiers, so all of them sit at fixed addresses
     pytest.mark.pre_alloc_mutable,
 ]
 
@@ -51,13 +53,33 @@ SIGNER = str(ROOT / "signer" / "target" / "release" / "signer")
 
 ACCOUNT = Address(0x00000000000000000000000000000000ACC08141)
 FRAME_ENV = Address(FIXTURE["frameEnv"])
+HOT_VERIFIER = Address(FIXTURE["hotVerifier"])
+RECOVERY_VERIFIER = Address(FIXTURE["recoveryVerifier"])
 HEIGHT = FIXTURE["height"]
 ROLL_GAS = FIXTURE["rollGas"]
-N = (len(FIXTURE["accountSlot0"]) - 2) // 2  # 32; hash values are the high bytes
-VERIFY_GAS = 100_000
-"""Execution gas of the VERIFY frame: the EIP's public mempool cap."""
+SEED = bytes.fromhex(FIXTURE["pubSeed"][2:])
 
-POST_TX = 3
+MODE_ASSERT = 4
+"""The `ASSERT` frame mode of EIP-7906."""
+
+HOT_PROOF_GAS = 29_500
+"""
+Execution gas of the proof frame of an everyday signature: the verifier's
+cold access and its run. A proof frame is charged this in full, so it is
+set close to what the verifier needs: the test signature needs 28,922, and
+signatures differ by a few hundred gas with the digits of the message.
+"""
+
+RECOVERY_PROOF_GAS = 53_000
+"""
+Execution gas of the proof frame of a recovery signature, which needs
+52,779.
+"""
+
+VERIFY_GAS = 30_000
+"""Execution gas limit of the VERIFY frame. What it does not use is not charged."""
+
+INVALID = TransactionException.TYPE_6_INVALID_FRAME_EXECUTION
 
 
 def signer(*args: str) -> bytes:
@@ -73,22 +95,42 @@ def word(value: bytes) -> bytes:
     return value.ljust(32, b"\x00")
 
 
+def keccak(data: bytes) -> bytes:
+    """keccak256."""
+    return bytes(Bytes(data).keccak256())
+
+
 def hot_root(tree: int) -> bytes:
-    """Root of the everyday tree of transaction number `tree`."""
-    return word(
-        signer(
-            "ts-root",
-            FIXTURE["skSeed"],
-            FIXTURE["pubSeed"],
-            str(HEIGHT),
-            str(tree),
-        )
+    """Root of the everyday tree of transaction number `tree`, N bytes."""
+    return signer(
+        "ts-root",
+        FIXTURE["skSeed"],
+        FIXTURE["pubSeed"],
+        str(HEIGHT),
+        str(tree),
+    )
+
+
+def hot_key(tree: int) -> bytes:
+    """FrameClaims.hotKey: the claim key that names one everyday tree."""
+    return keccak(
+        word(SEED)
+        + word(hot_root(tree))
+        + HEIGHT.to_bytes(32, "big")
+        + tree.to_bytes(32, "big")
     )
 
 
 def deploy(pre: Alloc) -> Address:
-    """Put FrameEnv and a funded account, at transaction number 0, in the state."""
+    """
+    Put FrameEnv, the two proof verifiers and a funded account, at
+    transaction number 0, in the state.
+    """
     pre.deploy_contract(code=FIXTURE["frameEnvCode"], address=FRAME_ENV)
+    pre.deploy_contract(code=FIXTURE["hotVerifierCode"], address=HOT_VERIFIER)
+    pre.deploy_contract(
+        code=FIXTURE["recoveryVerifierCode"], address=RECOVERY_VERIFIER
+    )
     return pre.deploy_contract(
         code=FIXTURE["accountCode"],
         storage={0: FIXTURE["accountSlot0"]},
@@ -97,86 +139,134 @@ def deploy(pre: Alloc) -> Address:
     )
 
 
-def digest(tag: str, tx: Transaction) -> str:
-    """keccak256(abi.encode(tag, signature hash of the transaction))."""
-    sig_hash = tx.rlp_signing_bytes().keccak256()
-    return "0x" + Bytes(bytes.fromhex(tag[2:]) + bytes(sig_hash)).keccak256().hex().removeprefix("0x")
+def tagged(tag: str, sig_hash: bytes) -> str:
+    """keccak256(abi.encode(tag, signature hash)): what the signer signs."""
+    return "0x" + keccak(bytes.fromhex(tag[2:]) + sig_hash).hex()
 
 
-def everyday_frames(next_root: bytes, extra: List[Frame]) -> List[Frame]:
-    """VERIFY, then the roll to `next_root`, then the calls."""
-    return [
-        Frame(
-            mode=Spec.MODE_VERIFY,
-            flags=Spec.APPROVE_EXECUTION_AND_PAYMENT,
-            data=FIXTURE["validateFrame"],
-            gas_limit=VERIFY_GAS,
-            state_gas_limit=0,
-        ),
-        Frame(
-            mode=Spec.MODE_SENDER,
-            data=Bytes(bytes.fromhex(FIXTURE["rollSelector"][2:]) + next_root),
-            gas_limit=ROLL_GAS,
-            state_gas_limit=0,
-        ),
-        *extra,
-    ]
+def sig_hash_of(tx: Transaction) -> bytes:
+    """
+    The canonical signature hash. It covers the length of each proof and
+    not its bytes, so it is the same before and after the proof is filled.
+    """
+    return bytes(tx.rlp_signing_bytes().keccak256())
 
 
-def sign_everyday(tx: Transaction, leaf: int) -> None:
-    """Fill signature entry 0 with a TS-XMSS signature by one-time key `leaf`."""
-    tx.signatures[0].signature = Bytes(
-        signer(
-            "ts-sign",
-            FIXTURE["skSeed"],
-            FIXTURE["pubSeed"],
-            str(HEIGHT),
-            str(leaf),
-            digest(FIXTURE["frameTag"], tx),
-        )
+def hot_proof_frame(tree: int, proof: bytes) -> Frame:
+    """
+    The proof frame of an everyday signature under the key of `tree`. The
+    zero message stands for the transaction's signature hash.
+    """
+    return Frame(
+        mode=Spec.MODE_PROOF,
+        target=HOT_VERIFIER,
+        data=Bytes(hot_key(tree) + bytes(32) + proof),
+        gas_limit=HOT_PROOF_GAS,
+        state_gas_limit=0,
+    )
+
+
+def hot_signature_length() -> int:
+    """Length of a TS-XMSS signature of this profile and height."""
+    return len(signer_hot(0, "0x" + "11" * 32))
+
+
+def signer_hot(leaf: int, digest: str) -> bytes:
+    """A TS-XMSS signature of `digest` by one-time key `leaf`."""
+    return signer(
+        "ts-sign",
+        FIXTURE["skSeed"],
+        FIXTURE["pubSeed"],
+        str(HEIGHT),
+        str(leaf),
+        digest,
+    )
+
+
+def everyday(
+    account: Address,
+    extra: List[Frame],
+    *,
+    leaf: int = 0,
+    tree: int = 0,
+    change: Callable[[List[Frame]], None] | None = None,
+    **tx_fields,
+) -> Transaction:
+    """
+    An everyday transaction: the proof, VERIFY, the roll to the next key,
+    then the calls. `change` edits the frames before they are signed.
+    """
+    public = SEED + hot_root(tree)
+
+    def build(proof: bytes) -> Transaction:
+        frames = [
+            hot_proof_frame(tree, proof),
+            Frame(
+                mode=Spec.MODE_VERIFY,
+                flags=Spec.APPROVE_EXECUTION_AND_PAYMENT,
+                data=FIXTURE["validateFrame"],
+                gas_limit=VERIFY_GAS,
+                state_gas_limit=0,
+            ),
+            Frame(
+                mode=Spec.MODE_SENDER,
+                data=Bytes(
+                    bytes.fromhex(FIXTURE["rollSelector"][2:])
+                    + word(hot_root(1))
+                ),
+                gas_limit=ROLL_GAS,
+                state_gas_limit=0,
+            ),
+            *[frame.model_copy() for frame in extra],
+        ]
+        if change is not None:
+            change(frames)
+        return Transaction(sender=account, nonce=1, frames=frames, **tx_fields)
+
+    placeholder = public + bytes(hot_signature_length())
+    digest = tagged(FIXTURE["frameTag"], sig_hash_of(build(placeholder)))
+    return build(public + signer_hot(leaf, digest))
+
+
+def receipts(*statuses: int) -> TransactionReceipt:
+    """The expected receipt: the account pays, each frame ends as given."""
+    return TransactionReceipt(
+        payer=ACCOUNT,
+        frame_receipts=[FrameReceipt(status=status) for status in statuses],
     )
 
 
 def rolled(next_root: bytes, number: int) -> int:
     """The account's slot 0 after a roll: the key, and the transaction number below it."""
-    return int.from_bytes(next_root, "big") | number
+    return int.from_bytes(word(next_root), "big") | number
+
+
+OK = Spec.STATUS_SUCCESS
+FAILED = Spec.STATUS_FAILURE
 
 
 def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
     """
-    An everyday transaction: the VERIFY frame checks a hash-based
-    signature and approves, the next frame installs the next key, and
-    a third frame sends ETH with the account as the caller.
+    An everyday transaction: the proof frame checks a hash-based signature,
+    the VERIFY frame tests for its claim and approves, the next frame
+    installs the next key, and a fourth frame sends ETH with the account
+    as the caller.
     """
     account = deploy(pre)
     recipient = pre.fund_eoa(amount=1)
-    next_root = hot_root(1)
     value = 10**17
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=everyday_frames(
-            next_root,
-            [Frame(mode=Spec.MODE_SENDER, target=recipient, value=value)],
-        ),
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        expected_receipt=TransactionReceipt(
-            payer=account,
-            frame_receipts=[
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-            ],
-        ),
+    tx = everyday(
+        account,
+        [Frame(mode=Spec.MODE_SENDER, target=recipient, value=value)],
+        expected_receipt=receipts(OK, OK, OK, OK),
     )
-    sign_everyday(tx, leaf=0)
 
     state_test(
         pre=pre,
         tx=tx,
         post={
-            account: Account(nonce=2, storage={0: rolled(next_root, 1)}),
+            account: Account(nonce=2, storage={0: rolled(hot_root(1), 1)}),
             recipient: Account(balance=1 + value),
         },
     )
@@ -184,35 +274,23 @@ def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
 
 def test_call(state_test: StateTestFiller, pre: Alloc) -> None:
     """
-    The smallest useful transaction: validation, the roll, and one call
-    to a contract that does nothing. Its gas is the cost of the account.
+    The smallest useful transaction: the proof, validation, the roll, and
+    one call to a contract that does nothing. Its gas is the cost of the
+    account.
     """
     account = deploy(pre)
     target = pre.deploy_contract(code="0x00")
-    next_root = hot_root(1)
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=everyday_frames(
-            next_root, [Frame(mode=Spec.MODE_SENDER, target=target)]
-        ),
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        expected_receipt=TransactionReceipt(
-            payer=account,
-            frame_receipts=[
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-            ],
-        ),
+    tx = everyday(
+        account,
+        [Frame(mode=Spec.MODE_SENDER, target=target)],
+        expected_receipt=receipts(OK, OK, OK, OK),
     )
-    sign_everyday(tx, leaf=0)
 
     state_test(
         pre=pre,
         tx=tx,
-        post={account: Account(nonce=2, storage={0: rolled(next_root, 1)})},
+        post={account: Account(nonce=2, storage={0: rolled(hot_root(1), 1)})},
     )
 
 
@@ -223,30 +301,17 @@ def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> Non
     """
     account = deploy(pre)
     reverter = pre.deploy_contract(code="0x5f5ffd")  # PUSH0 PUSH0 REVERT
-    next_root = hot_root(1)
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=everyday_frames(
-            next_root, [Frame(mode=Spec.MODE_SENDER, target=reverter)]
-        ),
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        expected_receipt=TransactionReceipt(
-            payer=account,
-            frame_receipts=[
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_FAILURE),
-            ],
-        ),
+    tx = everyday(
+        account,
+        [Frame(mode=Spec.MODE_SENDER, target=reverter)],
+        expected_receipt=receipts(OK, OK, OK, FAILED),
     )
-    sign_everyday(tx, leaf=0)
 
     state_test(
         pre=pre,
         tx=tx,
-        post={account: Account(nonce=2, storage={0: rolled(next_root, 1)})},
+        post={account: Account(nonce=2, storage={0: rolled(hot_root(1), 1)})},
     )
 
 
@@ -256,103 +321,143 @@ def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> Non
     [
         "bad_signature",
         "key_of_another_tree",
+        "claim_under_another_verifier",
         "no_roll_frame",
         "roll_in_atomic_batch",
         "roll_with_little_gas",
+        "roll_with_value",
         "roll_to_another_contract",
+        "assert_frame",
     ],
 )
 def test_invalid(state_test: StateTestFiller, pre: Alloc, case: str) -> None:
     """
     Transactions the account must refuse to approve, which makes them
     invalid: nothing is charged and the key stays.
+
+    Every `roll_*` case and `assert_frame` is a transaction whose
+    signature is good and whose roll would not be certain to take effect.
     """
     account = deploy(pre)
     recipient = pre.fund_eoa(amount=1)
     other = pre.deploy_contract(code="0x00")
-    next_root = hot_root(1)
+    accept_all = pre.deploy_contract(code="0x00")
     transfer = Frame(mode=Spec.MODE_SENDER, target=recipient, value=1)
-    frames = everyday_frames(next_root, [transfer])
+    extra = [transfer]
     leaf = 0
+    tree = 0
+    change = None
 
     if case == "key_of_another_tree":
-        leaf = 4  # a valid signature by a key of tree 1
+        # a proof that holds, by a key of tree 1, while the account is at tree 0
+        leaf = 4
+        tree = 1
+    elif case == "claim_under_another_verifier":
+        # the key in force, "proved" by a verifier that accepts everything
+        def change(frames: List[Frame]) -> None:
+            frames[0].target = accept_all
     elif case == "no_roll_frame":
-        frames = [frames[0], transfer]
-    elif case == "roll_in_atomic_batch":
-        frames[1].flags = Spec.ATOMIC_BATCH_FLAG
-    elif case == "roll_with_little_gas":
-        frames[1].gas_limit = ROLL_GAS - 1
-    elif case == "roll_to_another_contract":
-        frames[1].target = other
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=frames,
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        error=TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
+        def change(frames: List[Frame]) -> None:
+            del frames[2]
+    elif case == "roll_in_atomic_batch":
+
+        def change(frames: List[Frame]) -> None:
+            frames[2].flags = Spec.ATOMIC_BATCH_FLAG
+    elif case == "roll_with_little_gas":
+
+        def change(frames: List[Frame]) -> None:
+            frames[2].gas_limit = ROLL_GAS - 1
+    elif case == "roll_with_value":
+
+        def change(frames: List[Frame]) -> None:
+            frames[2].value = 1
+    elif case == "roll_to_another_contract":
+
+        def change(frames: List[Frame]) -> None:
+            frames[2].target = other
+    elif case == "assert_frame":
+        # an assertion that holds today; one that fails would undo the roll
+        extra = [transfer, Frame(mode=MODE_ASSERT, target=other)]
+
+    tx = everyday(
+        account, extra, leaf=leaf, tree=tree, change=change, error=INVALID
     )
-    sign_everyday(tx, leaf=leaf)
     if case == "bad_signature":
-        raw = bytearray(tx.signatures[0].signature)
-        raw[40] ^= 1
-        tx.signatures[0].signature = Bytes(bytes(raw))
+        raw = bytearray(tx.frames[0].data)
+        raw[64 + len(SEED) + len(hot_root(0)) + 40] ^= 1
+        tx.frames[0].data = Bytes(bytes(raw))
 
     state_test(pre=pre, tx=tx, post={})
+
+
+def recovery(account: Address, extra: List[Frame], **tx_fields) -> Transaction:
+    """
+    A recovery: the proof of the stateless key, VERIFY, and the roll to a
+    new key.
+    """
+    new_root = hot_root(1)
+    public = SEED + bytes.fromhex(FIXTURE["recoveryKey"][2:])[: len(new_root)]
+    key = bytes.fromhex(FIXTURE["recoveryClaimKey"][2:])
+
+    def build(proof: bytes) -> Transaction:
+        return Transaction(
+            sender=account,
+            nonce=1,
+            frames=[
+                Frame(
+                    mode=Spec.MODE_PROOF,
+                    target=RECOVERY_VERIFIER,
+                    data=Bytes(key + bytes(32) + proof),
+                    gas_limit=RECOVERY_PROOF_GAS,
+                    state_gas_limit=0,
+                ),
+                Frame(
+                    mode=Spec.MODE_VERIFY,
+                    flags=Spec.APPROVE_EXECUTION_AND_PAYMENT,
+                    data=FIXTURE["validateRecoveryFrame"],
+                    gas_limit=VERIFY_GAS,
+                    state_gas_limit=0,
+                ),
+                Frame(
+                    mode=Spec.MODE_SENDER,
+                    data=Bytes(
+                        bytes.fromhex(FIXTURE["rollByRecoverySelector"][2:])
+                        + word(new_root)
+                    ),
+                    gas_limit=ROLL_GAS,
+                    state_gas_limit=0,
+                ),
+                *[frame.model_copy() for frame in extra],
+            ],
+            **tx_fields,
+        )
+
+    def sign(digest: str) -> bytes:
+        return signer(
+            "fors-sign", FIXTURE["skSeedRecovery"], FIXTURE["pubSeed"], digest
+        )
+
+    length = len(sign("0x" + "11" * 32))
+    digest = tagged(
+        FIXTURE["frameRecoverTag"], sig_hash_of(build(public + bytes(length)))
+    )
+    return build(public + sign(digest))
 
 
 def test_recovery(state_test: StateTestFiller, pre: Alloc) -> None:
     """
     Recovery by frame transaction: the stateless key signs, and the
-    only other frame installs the new key.
+    only frame after validation installs the new key.
     """
     account = deploy(pre)
-    new_root = hot_root(1)
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=[
-            Frame(
-                mode=Spec.MODE_VERIFY,
-                flags=Spec.APPROVE_EXECUTION_AND_PAYMENT,
-                data=FIXTURE["validateRecoveryFrame"],
-                gas_limit=VERIFY_GAS,
-                state_gas_limit=0,
-            ),
-            Frame(
-                mode=Spec.MODE_SENDER,
-                data=Bytes(
-                    bytes.fromhex(FIXTURE["rollByRecoverySelector"][2:])
-                    + new_root
-                ),
-                gas_limit=ROLL_GAS,
-                state_gas_limit=0,
-            ),
-        ],
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        expected_receipt=TransactionReceipt(
-            payer=account,
-            frame_receipts=[
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-                FrameReceipt(status=Spec.STATUS_SUCCESS),
-            ],
-        ),
-    )
-    tx.signatures[0].signature = Bytes(
-        signer(
-            "fors-sign",
-            FIXTURE["skSeedRecovery"],
-            FIXTURE["pubSeed"],
-            digest(FIXTURE["frameRecoverTag"], tx),
-        )
-    )
+    tx = recovery(account, [], expected_receipt=receipts(OK, OK, OK))
 
     state_test(
         pre=pre,
         tx=tx,
-        post={account: Account(nonce=2, storage={0: rolled(new_root, 1)})},
+        post={account: Account(nonce=2, storage={0: rolled(hot_root(1), 1)})},
     )
 
 
@@ -363,40 +468,57 @@ def test_recovery_key_cannot_make_calls(
     """A recovery transaction with a frame after its roll is invalid."""
     account = deploy(pre)
     recipient = pre.fund_eoa(amount=1)
-    new_root = hot_root(1)
 
-    tx = Transaction(
-        sender=account,
-        nonce=1,
-        frames=[
-            Frame(
-                mode=Spec.MODE_VERIFY,
-                flags=Spec.APPROVE_EXECUTION_AND_PAYMENT,
-                data=FIXTURE["validateRecoveryFrame"],
-                gas_limit=VERIFY_GAS,
-                state_gas_limit=0,
-            ),
-            Frame(
-                mode=Spec.MODE_SENDER,
-                data=Bytes(
-                    bytes.fromhex(FIXTURE["rollByRecoverySelector"][2:])
-                    + new_root
-                ),
-                gas_limit=ROLL_GAS,
-                state_gas_limit=0,
-            ),
-            Frame(mode=Spec.MODE_SENDER, target=recipient, value=10**17),
-        ],
-        signatures=[FrameSignature(scheme=Spec.SCHEME_ARBITRARY)],
-        error=TransactionException.TYPE_6_INVALID_FRAME_EXECUTION,
-    )
-    tx.signatures[0].signature = Bytes(
-        signer(
-            "fors-sign",
-            FIXTURE["skSeedRecovery"],
-            FIXTURE["pubSeed"],
-            digest(FIXTURE["frameRecoverTag"], tx),
-        )
+    tx = recovery(
+        account,
+        [Frame(mode=Spec.MODE_SENDER, target=recipient, value=10**17)],
+        error=INVALID,
     )
 
     state_test(pre=pre, tx=tx, post={})
+
+
+def test_baseline_secp256k1(state_test: StateTestFiller, pre: Alloc) -> None:
+    """
+    For comparison: the same call from an account without code, which the
+    protocol authenticates by its secp256k1 key.
+    """
+    sender = pre.fund_eoa()
+    target = pre.deploy_contract(code="0x00")
+
+    tx = Transaction(
+        sender=sender,
+        frames=[Frame.verify(), Frame.sender(target=target)],
+    )
+
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=1)})
+
+
+def test_baseline_leansphincs(state_test: StateTestFiller, pre: Alloc) -> None:
+    """
+    For comparison: the same call from an account that accepts one
+    leanSPHINCS key, checked by the protocol's own verifier. The account's
+    code is one claim test and an approval.
+    """
+    owner = LeanSphincsKey(b"\x11" * 32)
+    sender = pre.deploy_contract(
+        code=Conditional(
+            condition=Op.HASCLAIM(
+                Spec.LEANSPHINCS_VERIFIER,
+                int.from_bytes(bytes(owner), "big"),
+                Op.TXPARAM(Spec.TXPARAM_SIG_HASH),
+            ),
+            if_true=Op.APPROVE(0, 0, Spec.APPROVE_EXECUTION_AND_PAYMENT),
+            if_false=Op.REVERT(0, 0),
+        ),
+        balance=10**18,
+    )
+    target = pre.deploy_contract(code="0x00")
+
+    tx = Transaction(
+        sender=sender,
+        nonce=1,
+        frames=[Frame.proof(owner), Frame.verify(), Frame.sender(target=target)],
+    )
+
+    state_test(pre=pre, tx=tx, post={sender: Account(nonce=2)})
