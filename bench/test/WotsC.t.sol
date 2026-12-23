@@ -8,7 +8,7 @@ import {WotsCVerifier} from "wotsc/WotsCVerifier.sol";
 /// RivaLabs WOTS+C (github.com/RivaLabs-Core/NiceTry at 40a1286, other-implementations/wots): one
 /// target-sum Winternitz key per transaction and no tree. w = 32, 26 chains, 16-byte chain values, a
 /// 468-byte blob. The authors moved to FORS+C afterwards; the verifier is measured here because it is the
-/// shortest hash-based signature with a published EVM verifier that this stand knows of.
+/// shortest hash-based signature with a published EVM verifier that this harness knows of.
 /// Measured like the other standalone contracts: a STATICCALL from Caller.
 contract WotsCTest is Test {
     uint256 constant L = 26;

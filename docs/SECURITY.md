@@ -50,7 +50,7 @@ Theorem 1 and Corollary 2 of [DKKW25], for an adversary making `q_s` signing que
 modelled as a classical or quantum random oracle) and reports each term as the `k` with
 advantage / time ≤ `2^-k`, the way Section 6 of the paper derives its requirements. Lifetime `2^20`:
 
-| Profile | Hash | Randomizer | Message hash | Paper bound, classical / quantum | Without the guessing factor |
+| Parameter set | Hash | Randomizer | Message hash | Paper bound, classical / quantum | Without the guessing factor |
 |---|---|---|---|---|---|
 | `l1` | 128 bits | 192 bits | 128 bits | 92.7 / 25.1 | 122.1 / 58.1 |
 | `ef` | 208 bits | 192 bits | 140 bits | 137.7 / 65.0 | 137.7 / 65.1 |
@@ -72,11 +72,11 @@ the *multi-target* versions of the same properties for distinct tweaks:
 
 For a hash with a different tweak in every call, the generic cost of breaking any one of many targets
 is the cost of breaking one, classically and with Grover. That is the argument behind SLH-DSA using
-128-bit values at level 1, and it is what the `l1` profile relies on. [HK22] is explicit about how far
+128-bit values at level 1, and it is what the `l1` set relies on. [HK22] is explicit about how far
 this is proved: tight for a single target, and for many targets "a non-tight unconditional bound and a
 tight bound based on a previous conjecture".
 
-So the two profiles differ in an assumption, not in a known attack:
+So the two parameter sets differ in an assumption, not in a known attack:
 
 * `ef`: security follows from single-target properties of the hash, with all proof losses paid for.
 * `l1`: security at 122 / 58 bits needs multi-target preimage resistance and undetectability for distinct
@@ -94,7 +94,7 @@ world up to `K` candidates per signature.
 
 An earlier version of this repository used a 128-bit randomizer in `l1`, on the grounds that SLH-DSA
 does. That precedent does not apply: SLH-DSA does not search over its randomizer. With `q_s = 2^20` and
-`K = 2^18` the bound gave about 90 classical and 35 quantum bits for that term. All profiles now size the
+`K = 2^18` the bound gave about 90 classical and 35 quantum bits for that term. All parameter sets now size the
 randomizer by equation (14), which costs 8 more bytes of signature. `K` is the cap the signer enforces
 (`MAX_TRIES`), 64 times the expected number of tries.
 
@@ -147,8 +147,8 @@ These are the points where the claims above are an argument of mine rather than 
 The one-time scheme needs the signer to know which keys it has used. The recovery key exists for the
 moment that knowledge is gone, so it is a different scheme: FORS as specified for SLH-DSA (FIPS 205),
 with `K = 16` trees of `2^12` leaves and the same tweakable hash. It is analysed in [HK22] together with
-the rest of SPHINCS+, under the same multi-target assumptions the `l1` profile relies on; [DKKW25] does
-not cover it, so there is no single-target bound to put next to it and the `ef` profiles only make its
+the rest of SPHINCS+, under the same multi-target assumptions the `l1` set relies on; [DKKW25] does
+not cover it, so there is no single-target bound to put next to it and the `ef` sets only make its
 hash values longer.
 
 A forgery needs a message whose `K` indices all fall on leaves revealed by earlier signatures. After `q`
@@ -169,7 +169,7 @@ after 16 signatures, the best of 200,000 forger tries covers fewer than a quarte
 ## 5. What reuse of a leaf costs
 
 A leaf that signs two different messages is outside every security statement above. How fast it fails
-was measured rather than assumed (`cargo test --release -- --nocapture reuse_erosion`, profile `l1`): of
+was measured rather than assumed (`cargo test --release -- --nocapture reuse_erosion`, parameter set `l1`): of
 about a thousand random codewords with the target sum, none could be opened from 2 or 4 signatures by
 one leaf, 3% from 8, and a third from 16. `reusing_a_leaf_lets_anyone_forge` then builds a real forgery
 of a chosen message from 16 signatures in about 64,000 hashes. So reuse does not break the scheme at
@@ -180,7 +180,7 @@ to grind can already exploit fractions far below one in a thousand. The rule sta
 
 * `tools/ref_verify.py`: a second verifier written from `SPEC.md` alone, with its own Keccak-256, agrees
   with the Rust reference on every vector, valid and invalid, and on 2,000 random signatures of which
-  two thirds were damaged in one of seven ways (`ref_verify.py fuzz`), under every profile.
+  two thirds were damaged in one of seven ways (`ref_verify.py fuzz`), under every parameter set.
 * The Solidity verifier agrees with the Rust reference on 150 cases of the same generator.
 * The FORS verifiers in Solidity and Python agree with the Rust reference on its vectors; the Solidity one
   rejects every single-bit flip of a valid signature.

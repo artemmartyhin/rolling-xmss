@@ -51,8 +51,16 @@ def both(name, suffix=""):
     return [f"old{suffix}:{name}", f"new{suffix}:{name}"]
 
 
+QVAULT = "QVault"
+
 CLAIMS = [
     # file, text that picks the line, figures the line must carry
+    ("README.md", "**The cheapest post-quantum account", ["old:" + SIG, "new:" + EXECUTE]),
+    ("README.md", "| A whole transaction, called directly", both(EXECUTE)),
+    ("README.md", "| Signature | 572", ["old:" + SIG]),
+    ("README.md", "| A user operation through ERC-4337", ["new:" + OPS, "new:" + OPS_ECDSA]),
+    ("README.md", "| An EIP-8141 frame transaction", ["frames:call", "frames:leansphincs"]),
+    ("README.md", "| Verification, next to other hash-based verifiers", [f"bench:{L1}:with16"]),
     ("README.md", "| `l1` (default)", ["old:" + SIG] + both(EXECUTE)),
     ("README.md", "| `ef`: every size", ["old-ef:" + SIG] + both(EXECUTE, "-ef")),
     ("README.md", "and it costs", ["new:" + EXECUTE]),
@@ -166,6 +174,20 @@ def main():
                 continue
             if not re.search(r"(?<![\d,])" + re.escape(number) + r"(?![\d,]*\d)", lines[0]):
                 failures.append(f"{path}: the line with {anchor!r} should say {number} ({ref})")
+
+    # Two ratios the first screen of the README states in words.
+    ours = bench[L1]["with16"]
+    for anchor, other, digits in (
+        ("| Verification, next to other hash-based verifiers", QVAULT, 1),
+        ("| Verification, next to the fastest Solidity verifier of Falcon-512", FALCON, 0),
+    ):
+        ratio = bench[other]["with16"] / ours
+        words = f"{ratio:.{digits}f} times"
+        line = [text for text in read("README.md").splitlines() if anchor in text]
+        if len(line) != 1 or words not in line[0]:
+            failures.append(f"README.md: the line with {anchor!r} should say {words!r} ({other} against this repository)")
+    if min(row["with16"] for name, row in bench.items() if "rolling-xmss" not in name) != bench[QVAULT]["with16"]:
+        failures.append("bench/README.md: QVault is no longer the closest verifier, so the first screen of the README is wrong")
 
     for line in failures:
         print(line)

@@ -1,4 +1,4 @@
-# One stand for post-quantum signature verifiers on the EVM
+# One harness for post-quantum signature verifiers on the EVM
 
 Every verifier is compiled with the same settings (solc 0.8.28, via_ir, optimizer 200 runs, the settings
 most of these projects ship with) and measured with the same procedure.
@@ -54,7 +54,7 @@ which no branch holds any more.
 
 Both rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
 procedures. To measure the `ef` row, switch the parameter set as the main README describes and run the
-stand again.
+harness again.
 
 ![Gas to verify one hash-based signature on the EVM](../docs/img/bench.png)
 
@@ -67,7 +67,7 @@ With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this reposito
 
 The fastest Solidity verifiers of the NIST lattice schemes that I could find, measured on 2026-12-22.
 They need solc 0.8.30 and their own build settings (via_ir, 1,000,000 optimizer runs), so they are not
-compiled with the stand's settings: each figure is what the project's own benchmark prints on this
+compiled with the settings of this harness: each figure is what the project's own benchmark prints on this
 machine, built the way its authors ship it. That is the most favourable setting for them.
 
     sh lattice.sh          # clones the two projects at the measured commits and runs their benchmarks

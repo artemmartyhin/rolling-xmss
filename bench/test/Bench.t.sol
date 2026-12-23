@@ -8,7 +8,7 @@ import {XMSS as QuantaXMSS} from "quanta/XMSS.sol";
 
 /// Every verifier is measured the same way: gasleft() around the library call inside an external
 /// function that received the signature as calldata. Tree height 10 everywhere.
-contract Stand {
+contract Harness {
     function ours(bytes32 ps, bytes32 root, bytes32 m, bytes calldata sig) external view returns (uint256 g, bool ok) {
         g = gasleft();
         (ok,) = TSXMSS.verify(ps, 10, root, m, sig);
@@ -37,11 +37,11 @@ contract Stand {
 }
 
 contract BenchTest is Test {
-    Stand s;
+    Harness s;
     uint256 constant N = 64;
 
     function setUp() public {
-        s = new Stand();
+        s = new Harness();
     }
 
     function _rand(bytes32 salt, uint256 len) internal pure returns (bytes memory b) {

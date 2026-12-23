@@ -116,12 +116,12 @@ def main():
     out = os.path.join(ROOT, "docs", "img")
     draw(os.path.join(out, "bench.svg"), resolve(HASH, rows),
          "Gas to verify one hash-based signature on the EVM",
-         f"Verification plus 16 gas per signature byte. One stand, same compiler settings and procedure for all, {date}.",
+         f"Verification plus 16 gas per signature byte. One harness, same compiler settings and procedure for all, {date}.",
          "Gas to verify one hash-based signature on the EVM, seven verifiers, ours in two parameter sets",
          180000, 30000)
     draw(os.path.join(out, "bench_pq.svg"), resolve(ALL, rows),
          "Gas to verify one post-quantum signature on the EVM, without precompiles",
-         f"Verification plus 16 gas per signature byte. Hash-based: one stand. Lattice: the authors' own build and benchmark. {date}.",
+         f"Verification plus 16 gas per signature byte. Hash-based: one harness. Lattice: the authors' own build and benchmark. {date}.",
          "Gas to verify one post-quantum signature on the EVM without precompiles: hash-based and lattice verifiers",
          600000, 100000)
     if "--png" in sys.argv[1:]:

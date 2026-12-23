@@ -8,8 +8,11 @@ on:
 # The figures in gas/ are what Foundry 1.8.1 reports for a whole transaction: gas after refunds, state gas
 # included. Later versions changed what the cheatcode behind them returns (1.11.0 reports gas before
 # refunds), so the version is fixed here; see _lastTxGas in test/utils/SignerTest.sol.
+# The Rust version is fixed for the same reason a linter is: a newer one may add warnings, and the build
+# treats warnings as errors.
 env:
   FOUNDRY_VERSION: v1.8.1
+  RUST_VERSION: "1.98.0"
 
 jobs:
   test:
@@ -20,10 +23,15 @@ jobs:
           submodules: recursive
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy, rustfmt
 
-      - name: Build the signer and run its self-test
+      - name: Build the signer, lint it and run its tests
         working-directory: signer
         run: |
+          cargo fmt --check
+          cargo clippy --release -- -D warnings
           cargo build --release
           cargo test --release
           ./target/release/signer selftest
@@ -33,7 +41,10 @@ jobs:
           version: ${{ env.FOUNDRY_VERSION }}
 
       - name: Check formatting
-        run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
+        run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script earlier/TreeAccount.sol test/earlier/TreeAccount.t.sol
+
+      - name: Lint the contracts: every remaining warning carries its reason in the source
+        run: forge lint src/accounts src/libraries src/verifiers src/interfaces src/factory --deny warnings
 
       - name: Test, and hold every measured figure to the snapshot in gas/
         run: |

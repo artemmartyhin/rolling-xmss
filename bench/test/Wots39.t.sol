@@ -7,7 +7,7 @@ import {WOTSPlusLib} from "wots39/WOTSPlusLib.sol";
 /// WOTS-39 (github.com/opus-lux/wots39): a single one-time signature without a tree, keccak256 with
 /// 32-byte chain values. Measured the way Bench.t.sol measures library verifiers: gasleft() around
 /// the internal entry point, signature already in calldata.
-contract Wots39Stand {
+contract Wots39Harness {
     /// l1 and l2 are the values the library's wotsParams returns for w.
     function verify(bytes32 pk, bytes32 anchor, bytes32 m, bytes calldata sig, uint16 w, uint256 l1, uint256 l2)
         external
@@ -21,11 +21,11 @@ contract Wots39Stand {
 }
 
 contract Wots39Test is Test {
-    Wots39Stand s;
+    Wots39Harness s;
     uint256 constant N = 64;
 
     function setUp() public {
-        s = new Wots39Stand();
+        s = new Wots39Harness();
     }
 
     function _rand(bytes32 salt, uint256 len) internal pure returns (bytes memory b) {
