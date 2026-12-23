@@ -21,6 +21,8 @@ Two more transactions run in the same test for comparison, each making the same 
 | **this account** | **572 bytes**, 604 with the seed and root in front | **75,998** |
 | an account that accepts one leanSPHINCS key, checked by the protocol's own verifier | 7,740 bytes | 513,009 |
 
+![Gas for one call sent as an EIP-8141 frame transaction](../docs/img/frames.png)
+
 leanSPHINCS is the post-quantum scheme the EIP builds in. Its verification is cheap, 13,200 gas at this
 commit, and the transaction pays for the bytes: the calldata floor of 64 gas per byte binds. This account
 costs a seventh of that, and three and a half times what an ECDSA account costs.

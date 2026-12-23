@@ -1,4 +1,5 @@
-"""Draw docs/img/bench.svg and docs/img/bench_pq.svg from the tables in bench/README.md.
+"""Draw the charts in docs/img: bench.svg and bench_pq.svg from the tables in bench/README.md, frames.svg
+from the figures the frame-transaction test pins (frames/test_rolling_account_frames.py).
 
     python tools/bench_chart.py           draw the two SVG files
     python tools/bench_chart.py --png     also render the PNG copies the READMEs embed (needs resvg-py:
@@ -12,6 +13,8 @@ Static images for posts: one horizontal bar per verifier, verification gas plus 
 signature (16 gas per byte), sorted by the total. Names and numbers are in text ink, never in the series
 colour.
 """
+import ast
+import json
 import os
 import re
 import sys
@@ -111,6 +114,54 @@ def draw(path, data, title, subtitle, label, xmax, step):
     print("wrote", os.path.relpath(path, ROOT).replace(os.sep, "/"), W, "x", H)
 
 
+def frames_figures():
+    """Gas of the three frame transactions, from the table the specification checks the receipts against."""
+    test = open(os.path.join(ROOT, "frames", "test_rolling_account_frames.py"), encoding="utf-8").read()
+    for node in ast.parse(test).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "GAS":
+            gas = ast.literal_eval(node.value)
+    sizes = json.load(open(os.path.join(ROOT, "gas", "old-rules", "l1.json"), encoding="utf-8"))
+    ours = int(sizes["Rolling signature bytes (h=2)"])
+    return [  # name, description, gas
+        ("secp256k1", "not post-quantum · 65-byte signature", gas["secp256k1"]),
+        ("rolling-xmss", f"contract verifier · {fmt(ours)}-byte signature", gas["call"]),
+        ("leanSPHINCS", "built into the EIP · 7,740-byte signature", gas["leansphincs"]),
+    ]
+
+
+def draw_frames(path, rows, xmax=600000, step=100000):
+    """One bar per sender. Larger type than the benchmark charts: this one is made to be read in a feed."""
+    left, right, top, row, bar = 330, 130, 122, 96, 40
+    plot = W - left - right
+    H = top + row * len(rows) + 70
+    x = lambda g: left + plot * g / xmax
+    title = "Gas for one call sent as an EIP-8141 frame transaction"
+    subtitle = "Whole transaction on the EIP's executable specification (ethereum/execution-specs, devnets/bogota/3)."
+    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+         f'font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="{title}: '
+         + ", ".join(f"{n} {fmt(g)}" for n, _, g in rows) + '">',
+         f'<rect width="{W}" height="{H}" fill="{SURFACE}"/>',
+         f'<text x="24" y="44" font-size="26" font-weight="600" fill="{INK}">{title}</text>',
+         f'<text x="24" y="74" font-size="15" fill="{INK2}">{subtitle}</text>']
+    for g in range(0, xmax + 1, step):
+        gx = x(g)
+        o.append(f'<line x1="{gx:.1f}" y1="{top - 10}" x2="{gx:.1f}" y2="{top + row * len(rows)}" stroke="{GRID}" stroke-width="1"/>')
+        o.append(f'<text x="{gx:.1f}" y="{top + row * len(rows) + 24}" font-size="14" fill="{INK2}" text-anchor="middle">{g // 1000}k</text>')
+    o.append(f'<text x="{left + plot / 2:.1f}" y="{top + row * len(rows) + 52}" font-size="14" fill="{INK2}" text-anchor="middle">gas</text>')
+    for i, (name, kind, gas) in enumerate(rows):
+        y = top + row * i + (row - bar) / 2
+        w, r = x(gas) - left, 4
+        weight = "700" if name == "rolling-xmss" else "400"
+        o.append(f'<text x="{left - 14}" y="{y + 17}" font-size="19" font-weight="{weight}" fill="{INK}" text-anchor="end">{name}</text>')
+        o.append(f'<text x="{left - 14}" y="{y + 38}" font-size="14" fill="{INK2}" text-anchor="end">{kind}</text>')
+        o.append(f'<path d="M{left},{y} h{w - r:.1f} a{r},{r} 0 0 1 {r},{r} v{bar - 2 * r} a{r},{r} 0 0 1 -{r},{r} h-{w - r:.1f} z" fill="{BLUE}">'
+                 f'<title>{name}: {fmt(gas)} gas</title></path>')
+        o.append(f'<text x="{x(gas) + 10:.1f}" y="{y + 27}" font-size="20" font-weight="{weight}" fill="{INK}">{fmt(gas)}</text>')
+    o.append('</svg>')
+    open(path, "w", encoding="utf-8", newline="\n").write("\n".join(o) + "\n")
+    print("wrote", os.path.relpath(path, ROOT).replace(os.sep, "/"), W, "x", H)
+
+
 def main():
     rows, date = read_tables()
     out = os.path.join(ROOT, "docs", "img")
@@ -124,9 +175,10 @@ def main():
          f"Verification plus 16 gas per signature byte. Hash-based: one harness. Lattice: the authors' own build and benchmark. {date}.",
          "Gas to verify one post-quantum signature on the EVM without precompiles: hash-based and lattice verifiers",
          600000, 100000)
+    draw_frames(os.path.join(out, "frames.svg"), frames_figures())
     if "--png" in sys.argv[1:]:
         import resvg_py
-        for name in ("bench", "bench_pq"):
+        for name in ("bench", "bench_pq", "frames"):
             png = bytes(resvg_py.svg_to_bytes(svg_path=os.path.join(out, name + ".svg"), zoom=2))
             open(os.path.join(out, name + ".png"), "wb").write(png)
             print("wrote", os.path.join(out, name + ".png"))

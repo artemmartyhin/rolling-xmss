@@ -147,6 +147,8 @@ specification the same call costs 21,809 gas from an ECDSA account and 513,009 f
 leanSPHINCS, the post-quantum scheme the EIP builds in. The EIP's public mempool admits only built-in
 verifiers, so today this account's frame transactions need a builder or a private pool.
 
+![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)
+
 ### Creating an account
 
 Deploying the full contract costs about 1.6 million gas under the old rules and
@@ -252,7 +254,7 @@ other documents to the snapshot.
     python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
     forge test --gas-snapshot-check=true --gas-snapshot-emit=false   # no measured figure has moved
     python tools/check_figures.py     # the documents quote the measured figures
-    python tools/bench_chart.py       # redraw the charts from the tables of bench/README.md
+    python tools/bench_chart.py       # redraw the charts from bench/README.md and the pinned frame figures
     python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a parameter set
 
 Static analysis reports of an earlier version of the code, with the reasoning for every accepted finding,
