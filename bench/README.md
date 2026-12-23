@@ -18,6 +18,8 @@ RivaLabs FORS+C). QVault and Quanta ship no fixtures usable here, so they get ra
 random messages, averaged over 64 runs: with a checksum the cost depends only on the digits, and random
 digits walk as many steps as valid signatures do on average. QVault's own published figure (47,795)
 falls inside the measured range (38,936 to 55,061). WOTS-39 (`test/Wots39.t.sol`) is measured the same way.
+RivaLabs' WOTS+C ships no fixtures either: `test/WotsC.t.sol` holds a signer written from the verifier and
+checks that the recovered address is the signer's and that a damaged signature recovers another one.
 
 Results on 2026-12-22. This repository is measured in two parameter sets: its default `l1`, with the
 128-bit hash values that QVault, RivaLabs and leanSphincs also use (Quanta uses 256-bit values), and `ef`,
@@ -30,6 +32,7 @@ signature bytes under the Amsterdam rules, 64 gas per byte of calldata, before a
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
 | QVault | stateful | 916 B | 46,759 | 61,415 | 58,624 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 | 156,672 |
+| RivaLabs WOTS+C | one key per transaction, no tree | 468 B | 67,593 | 75,081 | 29,952 |
 | leanSphincs-s (SPHINCS-) | stateless | 4,164 B | 40,216 | 106,840 | 266,496 |
 | leanSphincs-f (SPHINCS-) | stateless | 4,660 B | 45,352 | 119,912 | 298,240 |
 | leanSphincs (SPHINCS-) | stateless | 5,684 B | 54,434 | 145,378 | 363,776 |
@@ -41,6 +44,13 @@ Read the last column with care: with a tree of 1,024 keys QVault's signature is 
 repository's in the `ef` set, because its hash values are 128 bits. At equal hash length (`l1`) it is
 216 bytes longer. The account in this repository does not use a tree of 1,024: its trees have 4 leaves,
 and its signatures are 990 bytes (`ef`) or 572 bytes (`l1`).
+
+The shortest signature on this page is not this repository's. RivaLabs' WOTS+C is 468 bytes: one
+target-sum Winternitz key per transaction with base 32, 16-byte values and no tree, so there is no
+authentication path and no second key if a transaction has to be signed again. Its 403 chain steps cost
+67,593 gas, which no calldata floor covers: the verification is paid on top of the bytes. Its authors
+have since made FORS+C their main scheme; the verifier is taken from the commit their post links,
+which no branch holds any more.
 
 Both rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
 procedures. To measure the `ef` row, switch the parameter set as the main README describes and run the
@@ -95,8 +105,14 @@ ratio is 10; with the bytes at the 64 gas floor of the Amsterdam rules it is 6.
 This is a statement about the EVM as it is, without precompiles. Draft EIPs propose precompiles for Falcon
 and ML-DSA. With a precompile verification costs a few thousand gas and the price of a transaction is its
 bytes: a Falcon-512 signature is 666 bytes, an ML-DSA-44 signature 2,420, a signature of this account 572.
+A one-time key without a tree can be shorter still (468 bytes above), at the price of more hashing.
 
 Not measured, and why:
 
 * Stork Wallet: announced as proprietary, no repository with contracts and no gas figures published.
 * Project Eleven's Quantum Vault: the public repository holds a web application, no contracts.
+* Qloak `pq-verifiers` (commit d93cab9): WOTS+ with 32-byte values under a tree of 4,096, a 2,528-byte
+  signature. Its own snapshot gives 66,719 gas on average (59,923 to 77,512) with 10,000 optimizer runs;
+  the same construction as Quanta and WOTS-39 above, so it was not built here.
+* Aggregation, where one proof stands for many signatures, is a different design with a different unit
+  of cost (gas per batch) and is not on this page.
