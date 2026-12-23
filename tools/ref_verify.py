@@ -109,7 +109,10 @@ def fuzz(count, seed):
     out = subprocess.run([exe, "ts-fuzz", str(count), str(seed)], capture_output=True, text=True, check=True).stdout
     unhex = lambda s: bytes.fromhex(s[2:])
     bad = accepted = 0
-    for line in out.splitlines():
+    lines = out.splitlines()
+    if len(lines) != count:
+        sys.exit(f"fuzz: asked the signer for {count} cases and got {len(lines)}; is the signer built from this tree?")
+    for line in lines:
         v = json.loads(line)
         got = verify(unhex(v["pubSeed"]), v["height"], unhex(v["root"]), unhex(v["msg"]), unhex(v["sigBytes"]))
         accepted += got
@@ -117,6 +120,8 @@ def fuzz(count, seed):
             bad += 1
             print("MISMATCH", line[:200])
     print(f"fuzz: {count} cases (seed {seed}), {accepted} valid, {count - accepted} rejected, {bad} disagreements")
+    if count >= 100 and (accepted == 0 or accepted == count):
+        sys.exit("fuzz: the cases were all valid or all damaged, so the two verdicts were never both exercised")
     return bad
 
 

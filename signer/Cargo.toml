@@ -12,3 +12,7 @@ getrandom = "0.2"
 scrypt = { version = "0.11", default-features = false }
 chacha20poly1305 = "0.10"
 rpassword = "7"
+
+[profile.release]
+# Leaf and tree indices decide which one-time key signs: an overflow must stop the signer, not wrap.
+overflow-checks = true

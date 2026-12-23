@@ -1,36 +1,44 @@
-//! Signer for the reference WOTS+ (one-time) and XMSS (many-time) schemes, built from keccak256 only.
-//! The matching Solidity verifiers are in src/reference.
-//!
-//!   signer vectors <out_dir>                          write test/vectors/wots.json + xmss.json
-//!   signer root  <skSeed> <pubSeed> <height>          print XMSS root
-//!   signer sign  <skSeed> <pubSeed> <height> <leaf> <msg32>   print XMSS signature bytes (hex)
-//!   signer ts-root <skSeed> <pubSeed> <height> <tree>              print TS-XMSS root (N bytes) of tree k
-//!   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>       print TS-XMSS signature bytes (hex), see ts.rs
-//!   signer ts-vectors <out_dir>                                     write ts.json
-//!   signer ts-fuzz <count> <seed>                                   random valid and damaged signatures with the reference verdict, JSON
-//!   signer ts-fuzz-case <seed> <i>                                  case i of that sequence, abi-encoded for a Solidity test
-//!   signer fors-pk <skSeed> <pubSeed>                               print the FORS recovery key (N bytes)
-//!   signer fors-sign <skSeed> <pubSeed> <msg32>                     print a FORS signature; needs no state
-//!   signer fors-vectors <out_dir>                                   write fors.json
-//!   signer ts-epoch <skSeed> <pubSeed> <epoch>                      print the secret and public seed of an epoch, abi-encoded
-//!
-//!   signer cost <height> [samples]                                  count the hashes the signer needs per transaction
-//!
-//! Stateful wallet (wallet.rs). These are the commands to use for anything that touches a chain:
-//!   signer wallet-new <file> hot <height>                           new hot wallet with fresh random seeds
-//!   signer wallet-new <file> recovery <pubSeed>                     new recovery wallet: own secret, shared public seed
-//!   signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce>
-//!   signer wallet-restore <file> recovery <skSeed> <pubSeed>
-//!                                                                   rebuild a wallet from its seeds; see wallet.rs
-//!   signer wallet-info <file>                                       print kind, pubSeed, height, transaction number
-//!   signer wallet-seed <file>                                       print the public seed (hex)
-//!   signer wallet-root <file> [nonce]                               root of the hot tree of transaction `nonce` (or of the recovery tree)
-//!   signer wallet-sign <file> <chainNonce> <msg32> [chainKey]       sign; the file is updated before the signature is printed.
-//!                                                                   With chainKey, refuse unless it is the key this wallet derives
-//!   signer wallet-seal <file>                                       encrypt the secret seed under a password
-//!   signer wallet-split <file> <newFile>                            give half of the leaves of every tree to a second file, for a second device
-//!   signer wallet-adopt <file> <chainNonce>                         accept that the account moved without this wallet (recovery, other device)
-//! A sealed wallet takes its password from SIGNER_PASSWORD, from the first line of SIGNER_PASSWORD_FILE, or from the terminal.
+//! Signer for rolling-xmss: the stateful wallet (wallet.rs) on top of TS-XMSS (ts.rs) and the FORS recovery
+//! key (fors.rs), the generators of the test vectors, and the reference WOTS+ / XMSS scheme the project
+//! started from (verifiers in src/reference). `signer help` prints the commands.
+
+const USAGE: &str = "\
+Stateful wallet. These are the commands to use for anything that touches a chain:
+  signer wallet-new <file> hot <height>                 new hot wallet with fresh random seeds; prints the public seed
+  signer wallet-new <file> recovery <pubSeed>           new recovery wallet: own secret, shared public seed
+  signer wallet-info <file>                             kind, public seed, height, transaction number, leaves
+  signer wallet-seed <file>                             the public seed
+  signer wallet-root <file> [nonce]                     root of the hot tree of transaction `nonce`, or the recovery key
+  signer wallet-sign <file> <chainNonce> <msg32> [chainKey]
+                                                        sign; the file is updated before the signature is printed.
+                                                        With chainKey, refuse unless it is the key this wallet derives
+  signer wallet-seal <file>                             encrypt the secret seed under a password
+  signer wallet-split <file> <newFile>                  give half of the leaves of every tree to a second file, for a second device
+  signer wallet-adopt <file> <chainNonce>               accept that the account moved without this wallet
+  signer wallet-export <file>                           print what wallet-restore needs, the secret seed included. Write it down
+  signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce> <chainKey> whole
+  signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce> <chainKey> <leafFirst> <leafCount>
+  signer wallet-restore <file> recovery <skSeed> <pubSeed>
+                                                        rebuild a lost wallet from its seeds. chainNonce and chainKey are the
+                                                        account's keyState(); the last argument says whether the lost file owned
+                                                        whole trees or the leaves wallet-split gave it. `-` as skSeed asks for it
+  signer wallet-upgrade <file>                          give an integrity code to a file written before it existed
+A sealed wallet takes its password from SIGNER_PASSWORD, from the first line of SIGNER_PASSWORD_FILE, or from the terminal.
+
+Raw keys, for tests and vectors. The secret seed is an argument and nothing is remembered:
+  signer ts-root <skSeed> <pubSeed> <height> <tree>     TS-XMSS root of tree k
+  signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>
+  signer ts-epoch <skSeed> <pubSeed> <epoch>            secret and public seed of an epoch, abi-encoded
+  signer fors-pk <skSeed> <pubSeed>                     the FORS recovery key
+  signer fors-sign <skSeed> <pubSeed> <msg32>
+  signer ts-vectors | fors-vectors | vectors [dir]      write ts.json, fors.json, or wots.json and xmss.json
+  signer ts-fuzz <count> <seed>                         random valid and damaged signatures with the reference verdict, JSON lines
+  signer ts-fuzz-case <seed> <i>                        case i of that sequence, abi-encoded for a Solidity test
+  signer cost [height] [samples]                        hashes the signer needs per transaction
+  signer root <skSeed> <pubSeed> <height>               reference XMSS root
+  signer sign <skSeed> <pubSeed> <height> <leaf> <msg32>
+  signer selftest";
+
 mod fors;
 mod ts;
 mod ts_params;
@@ -180,13 +188,21 @@ fn flat(v: &[H]) -> String {
     }
     s
 }
-fn parse32(s: &str) -> H {
-    let v = hex::decode(s.trim_start_matches("0x")).expect("hex");
-    v.try_into().expect("32 bytes")
+/// Hex arguments. The errors say what was expected and never repeat the value: it may be a secret.
+fn parse_hex<const L: usize>(s: &str, what: &str) -> Result<[u8; L], String> {
+    hex::decode(s.trim_start_matches("0x"))
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or_else(|| format!("{what} must be {L} bytes of hex"))
 }
-fn parse_seed(s: &str) -> ts::Seed {
-    let v = hex::decode(s.trim_start_matches("0x")).expect("hex");
-    v.try_into().expect("pubSeed must be SEED_LEN bytes")
+fn parse32(s: &str) -> Result<H, String> {
+    parse_hex(s, "a 32-byte argument")
+}
+fn parse_seed(s: &str) -> Result<ts::Seed, String> {
+    parse_hex(s, "the public seed")
+}
+fn number<T: std::str::FromStr>(s: &str, what: &str) -> Result<T, String> {
+    s.parse().map_err(|_| format!("{what} must be a number"))
 }
 fn det_seed(tag: &str, i: u32) -> ts::Seed {
     det(tag, i)[..ts::SEED_LEN].try_into().unwrap()
@@ -425,8 +441,15 @@ fn seal_if_asked(w: &mut wallet::Wallet) -> Result<(), String> {
 
 fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
     use std::path::Path;
-    let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| "missing argument".to_string());
-    let path = Path::new(arg(2)?);
+    const COMMANDS: [&str; 11] = [
+        "wallet-new", "wallet-restore", "wallet-info", "wallet-seed", "wallet-root", "wallet-sign", "wallet-seal",
+        "wallet-adopt", "wallet-split", "wallet-export", "wallet-upgrade",
+    ];
+    if !COMMANDS.contains(&cmd) {
+        return Err(format!("unknown command {cmd}; `signer help` lists them"));
+    }
+    let arg = |i: usize, what: &str| a.get(i).map(|s| s.as_str()).ok_or_else(|| format!("missing argument: {what}"));
+    let path = Path::new(arg(2, "the wallet file")?);
     let fresh = |p: &Path| {
         if p.exists() {
             Err(format!("{} already exists; refusing to overwrite a wallet", p.display()))
@@ -437,26 +460,39 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
     match cmd {
         "wallet-new" => {
             fresh(path)?;
-            let kind = arg(3)?;
+            let kind = arg(3, "hot or recovery")?;
             let (height, pub_seed): (u32, ts::Seed) = if kind == "recovery" {
-                (0, parse_seed(arg(4)?))
+                (0, parse_seed(arg(4, "the public seed")?)?)
             } else {
-                (arg(4)?.parse().map_err(|_| "bad height")?, wallet::random32()?[..ts::SEED_LEN].try_into().unwrap())
+                (number(arg(4, "the tree height")?, "the tree height")?, wallet::random32()?[..ts::SEED_LEN].try_into().unwrap())
             };
             let mut w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
             seal_if_asked(&mut w)?;
             w.save(path)?;
+            eprintln!("the seeds are the only way back if this file is lost: wallet-export prints them");
             print!("{}", hx(&w.seed()?));
         }
         "wallet-restore" => {
             fresh(path)?;
-            let kind = arg(3)?;
+            let kind = arg(3, "hot or recovery")?;
+            let secret = |i: usize| -> Result<H, String> {
+                match arg(i, "the secret seed, or - to be asked for it")? {
+                    "-" => parse32(&rpassword::prompt_password("secret seed: ").map_err(|e| format!("cannot read the seed: {e}"))?),
+                    typed => parse32(typed),
+                }
+            };
             let mut w = if kind == "recovery" {
-                wallet::Wallet::restore(kind, 0, parse32(arg(4)?), parse_seed(arg(5)?), 0)?
+                wallet::Wallet::restore(kind, 0, secret(4)?, parse_seed(arg(5, "the public seed")?)?, None, None)?
             } else {
-                let height: u32 = arg(4)?.parse().map_err(|_| "bad height")?;
-                let nonce: u64 = arg(7)?.parse().map_err(|_| "bad transaction number")?;
-                wallet::Wallet::restore(kind, height, parse32(arg(5)?), parse_seed(arg(6)?), nonce)?
+                let height: u32 = number(arg(4, "the tree height")?, "the tree height")?;
+                let (sk, seed) = (secret(5)?, parse_seed(arg(6, "the public seed")?)?);
+                let nonce: u64 = number(arg(7, "the account's transaction number")?, "the transaction number")?;
+                let key = hex::decode(arg(8, "the key in force on chain")?.trim_start_matches("0x")).map_err(|_| "the key in force must be hex")?;
+                let range = match arg(9, "`whole`, or the first leaf and the number of leaves the lost file owned")? {
+                    "whole" => None,
+                    first => Some((number(first, "the first leaf")?, number(arg(10, "the number of leaves")?, "the number of leaves")?)),
+                };
+                wallet::Wallet::restore(kind, height, sk, seed, Some((nonce, &key)), range)?
             };
             seal_if_asked(&mut w)?;
             w.save(path)?;
@@ -466,7 +502,7 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
             let w = wallet::Wallet::load(path)?;
             let (first, count) = w.range();
             println!(
-                "kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}\nsealed {}\nleaves of each tree {}..{}",
+                "kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}\nsealed {}\nleaves of each tree {}..{}\nstate {}",
                 w.kind,
                 w.profile,
                 w.pub_seed,
@@ -475,7 +511,8 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
                 w.signed.len(),
                 if w.is_sealed() { "yes" } else { "no" },
                 first,
-                first + count
+                first + count,
+                if w.is_sealed() { "not checked: that needs the password" } else { "matches its integrity code" }
             );
         }
         "wallet-seed" => {
@@ -483,18 +520,18 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
         }
         "wallet-root" => {
             let w = wallet::Wallet::open(path, ask_password)?;
-            let nonce: u64 = a.get(3).map(|s| s.parse().map_err(|_| "bad transaction number")).transpose()?.unwrap_or(0);
+            let nonce: u64 = a.get(3).map(|s| number(s, "the transaction number")).transpose()?.unwrap_or(0);
             print!("{}", hx(&w.root(nonce)?));
         }
         "wallet-sign" => {
-            let _lock = wallet::Lock::acquire(path)?;
-            let mut w = wallet::Wallet::open(path, ask_password)?;
-            let nonce: u64 = arg(3)?.parse().map_err(|_| "bad nonce")?;
-            let msg = parse32(arg(4)?);
+            let nonce: u64 = number(arg(3, "the account's transaction number")?, "the transaction number")?;
+            let msg = parse32(arg(4, "the message")?)?;
             let key = match a.get(5) {
-                Some(k) => Some(hex::decode(k.trim_start_matches("0x")).map_err(|e| format!("bad key: {e}"))?),
+                Some(k) => Some(hex::decode(k.trim_start_matches("0x")).map_err(|_| "the key in force must be hex")?),
                 None => None,
             };
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::open(path, ask_password)?;
             print!("{}", hx(&w.sign_checked(path, nonce, &msg, key.as_deref())?));
         }
         "wallet-seal" => {
@@ -509,43 +546,99 @@ fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
             println!("sealed; copies of the old file still hold the secret in the clear");
         }
         "wallet-adopt" => {
+            let nonce: u64 = number(arg(3, "the account's transaction number")?, "the transaction number")?;
             let _lock = wallet::Lock::acquire(path)?;
             let mut w = wallet::Wallet::open(path, ask_password)?;
-            w.adopt(arg(3)?.parse().map_err(|_| "bad transaction number")?)?;
+            w.adopt(nonce)?;
             w.save(path)?;
             println!("the wallet is at transaction {}", w.nonce);
         }
         "wallet-split" => {
-            let other_path = Path::new(arg(3)?);
-            fresh(other_path)?;
+            let other_path = Path::new(arg(3, "the file for the second device")?);
             let _lock = wallet::Lock::acquire(path)?;
             let mut w = wallet::Wallet::open(path, ask_password)?;
             let other = w.split()?;
-            // this file gives up the leaves first; only then does the file that owns them come to exist
-            w.save(path)?;
-            other.save(other_path)?;
+            // The new file's place is taken before this file gives anything up: a path that cannot be
+            // written must fail here, while nothing is lost yet.
+            std::fs::OpenOptions::new().write(true).create_new(true).open(other_path).map_err(|e| {
+                match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => format!("{} already exists; refusing to overwrite a wallet", other_path.display()),
+                    _ => format!("{}: {e}", other_path.display()),
+                }
+            })?;
+            // This file gives up the leaves first; only then does the file that owns them come to exist.
+            if let Err(e) = w.save(path) {
+                let _ = std::fs::remove_file(other_path);
+                return Err(e);
+            }
             let (a0, an) = w.range();
             let (b0, bn) = other.range();
+            other.save(other_path).map_err(|e| {
+                format!(
+                    "{e}\n{} gave up leaves {b0}..{} of each tree and the second file was not written. \
+                     Those leaves are not lost: wallet-restore with `{b0} {bn}` as its last arguments makes that file",
+                    path.display(),
+                    b0 + bn
+                )
+            })?;
             println!("{} keeps leaves {}..{} of each tree, {} has {}..{}", path.display(), a0, a0 + an, other_path.display(), b0, b0 + bn);
+            println!("if {} is ever lost, wallet-restore needs `{b0} {bn}` as its last arguments; for {} it is `{a0} {an}`", other_path.display(), path.display());
         }
-        _ => return Err("unknown wallet command".into()),
+        "wallet-export" => {
+            let w = wallet::Wallet::open(path, ask_password)?;
+            let (first, count) = w.range();
+            eprintln!("whoever reads the next lines owns this key. Keep them offline");
+            println!("kind {}\nheight {}\nskSeed {}\npubSeed {}", w.kind, w.height, hx(&w.secret_seed()?), w.pub_seed);
+            if w.kind == "hot" {
+                println!("leaves {}", if w.shared() { format!("{first} {count}") } else { "whole".into() });
+            }
+        }
+        "wallet-upgrade" => {
+            let _lock = wallet::Lock::acquire(path)?;
+            let w = wallet::Wallet::upgrade(path, ask_password)?;
+            println!("the file now carries an integrity code; it is at transaction {} with {} messages signed", w.nonce, w.signed.len());
+        }
+        _ => unreachable!(),
     }
     Ok(())
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    match run(&a) {
+        Ok(()) => {}
+        Err(Failure::Usage(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+        Err(Failure::Refused(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Why a command did not run: it was called wrongly, or the wallet said no.
+enum Failure {
+    Usage(String),
+    Refused(String),
+}
+impl From<String> for Failure {
+    fn from(e: String) -> Failure {
+        Failure::Usage(e)
+    }
+}
+
+fn run(a: &[String]) -> Result<(), Failure> {
+    let arg = |i: usize| a.get(i).map(|s| s.as_str()).ok_or_else(|| format!("missing argument {}; `signer help` lists the commands", i - 1));
+    let int = |i: usize| -> Result<u32, String> { number(arg(i)?, "a numeric argument") };
     match a.get(1).map(|s| s.as_str()) {
         Some("vectors") => vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
-        Some(c) if c.starts_with("wallet-") => {
-            if let Err(e) = wallet_cmd(c, &a) {
-                eprintln!("error: {e}");
-                std::process::exit(1);
-            }
-        }
+        Some("help") | Some("--help") | Some("-h") => println!("{USAGE}"),
+        Some(c) if c.starts_with("wallet-") => wallet_cmd(c, a).map_err(Failure::Refused)?,
         Some("cost") => {
-            let h: u32 = a.get(2).map(|s| s.parse().unwrap()).unwrap_or(2);
-            let n: u32 = a.get(3).map(|s| s.parse().unwrap()).unwrap_or(50);
+            let h: u32 = if a.len() > 2 { int(2)? } else { 2 };
+            let n: u32 = if a.len() > 3 { int(3)? } else { 50 };
             let sk = det("cost-sk", 0);
             let ps = det_seed("cost-pub", 0);
             let t0 = hashes();
@@ -567,11 +660,11 @@ fn main() {
             println!("grind the randomizer until the digits hit the target sum:                {grind} hashes");
             println!("sign, including rebuilding the current tree for the authentication path:  {rest} hashes");
             println!("per transaction, nothing cached (next root + grind + sign):               {} hashes", tree + grind + rest);
-            println!("per transaction, current tree cached from the previous transaction:       {} hashes", tree + grind + rest - tree);
+            println!("per transaction, current tree cached from the previous transaction:       {} hashes", grind + rest);
         }
         Some("ts-vectors") => ts_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
         Some("ts-fuzz") => {
-            let (n, seed) = (a[2].parse::<u32>().unwrap(), a[3].parse::<u32>().unwrap());
+            let (n, seed) = (int(2)?, int(3)?);
             for i in 0..n {
                 let c = fuzz_case(seed, i);
                 println!(
@@ -582,7 +675,7 @@ fn main() {
         }
         Some("ts-fuzz-case") => {
             // abi.encode(bytes32 pubSeed, uint256 height, bytes32 root, bytes32 msg, bool valid, bytes sig)
-            let c = fuzz_case(a[2].parse::<u32>().unwrap(), a[3].parse::<u32>().unwrap());
+            let c = fuzz_case(int(2)?, int(3)?);
             let word = |b: &[u8], left: bool| {
                 let mut w = [0u8; 32];
                 if left { w[..b.len()].copy_from_slice(b) } else { w[32 - b.len()..].copy_from_slice(b) }
@@ -600,31 +693,31 @@ fn main() {
             out += &"00".repeat((32 - c.sig.len() % 32) % 32);
             print!("{out}");
         }
-        Some("fors-pk") => print!("{}", hx(&fors::public_key(&parse32(&a[2]), &parse_seed(&a[3])))),
-        Some("fors-sign") => print!("{}", hx(&fors::sign(&parse32(&a[2]), &parse_seed(&a[3]), &parse32(&a[4])))),
+        Some("fors-pk") => print!("{}", hx(&fors::public_key(&parse32(arg(2)?)?, &parse_seed(arg(3)?)?))),
+        Some("fors-sign") => print!("{}", hx(&fors::sign(&parse32(arg(2)?)?, &parse_seed(arg(3)?)?, &parse32(arg(4)?)?))),
         Some("fors-vectors") => fors_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
         Some("ts-epoch") => {
-            let (sk, ps, e) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap());
+            let (sk, ps, e) = (parse32(arg(2)?)?, parse_seed(arg(3)?)?, int(4)?);
             let (sk_e, ps_e) = ts::epoch_keys(&sk, &ps, e);
             let mut word = [0u8; 32];
             word[..ts::SEED_LEN].copy_from_slice(&ps_e);
             print!("0x{}{}", hex::encode(sk_e), hex::encode(word));
         }
         Some("ts-root") => {
-            let (sk, ps, h, tree) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap());
+            let (sk, ps, h, tree) = (parse32(arg(2)?)?, parse_seed(arg(3)?)?, int(4)?, int(5)?);
             print!("{}", hx(&ts::root(&sk, &ps, h, tree)));
         }
         Some("ts-sign") => {
-            let (sk, ps, h, leaf, msg) = (parse32(&a[2]), parse_seed(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap(), parse32(&a[6]));
+            let (sk, ps, h, leaf, msg) = (parse32(arg(2)?)?, parse_seed(arg(3)?)?, int(4)?, int(5)?, parse32(arg(6)?)?);
             print!("{}", hx(&ts::sign(&sk, &ps, h, leaf, &msg)));
         }
         Some("root") => {
-            let (sk, ps, h) = (parse32(&a[2]), parse32(&a[3]), a[4].parse::<u32>().unwrap());
+            let (sk, ps, h) = (parse32(arg(2)?)?, parse32(arg(3)?)?, int(4)?);
             let levels = xmss_tree(&ps, &xmss_leaves(&sk, &ps, h));
             print!("{}", hx(&levels.last().unwrap()[0]));
         }
         Some("sign") => {
-            let (sk, ps, h, leaf, msg) = (parse32(&a[2]), parse32(&a[3]), a[4].parse::<u32>().unwrap(), a[5].parse::<u32>().unwrap(), parse32(&a[6]));
+            let (sk, ps, h, leaf, msg) = (parse32(arg(2)?)?, parse32(arg(3)?)?, int(4)?, int(5)?, parse32(arg(6)?)?);
             print!("{}", hx(&xmss_sign_bytes(&sk, &ps, h, leaf, &msg)));
         }
         Some("selftest") => {
@@ -650,6 +743,8 @@ fn main() {
             }
             println!("selftest ok");
         }
-        _ => eprintln!("usage: signer vectors <dir> | root <sk> <pub> <h> | sign <sk> <pub> <h> <leaf> <msg> | selftest"),
+        Some(other) => return Err(Failure::Usage(format!("unknown command {other}; `signer help` lists them"))),
+        None => return Err(Failure::Usage(format!("no command given\n\n{USAGE}"))),
     }
+    Ok(())
 }
