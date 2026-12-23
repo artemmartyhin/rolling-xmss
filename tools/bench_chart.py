@@ -16,9 +16,11 @@ HASH = [  # name, kind, signature bytes, verification gas
     ("leanSphincs (SPHINCS-)", "stateless", 5684, 54434),
     ("Quanta", "stateful (1,024 keys)", 2656, 122440),
 ]
-# Every scheme family, the cheapest verifier of each project. Lattice figures: the authors' own build.
+# Every scheme family, the cheapest verifier of each other project and both parameter sets of this one.
+# Lattice figures: the authors' own build.
 ALL = [
-    ("rolling-xmss", "hash-based · stateful (1,024 keys)", 700, 24179),
+    ("rolling-xmss", "hash-based · 128-bit hashes · stateful (1,024 keys)", 700, 24179),
+    ("rolling-xmss", "hash-based · 208-bit hashes · stateful (1,024 keys)", 1198, 26498),
     ("QVault", "hash-based · stateful (1,024 keys)", 916, 46759),
     ("RivaLabs FORS+C", "hash-based · one key per transaction", 2448, 33124),
     ("leanSphincs-s (SPHINCS-)", "hash-based · stateless", 4164, 40216),
