@@ -1,0 +1,177 @@
+"""Hold the documents to the measured figures.
+
+    python tools/check_figures.py
+
+Every figure below is produced by a test, not typed:
+
+  old:<name>     gas/old-rules/l1.json, written by `forge test`
+  new:<name>     gas/amsterdam/l1.json, written by `FOUNDRY_PROFILE=amsterdam forge test`
+  old-ef:<name>, new-ef:<name>  the same two for the `ef` parameter set (ef.json), written by the same
+                 commands after `python tools/profile.py ef` and the steps the README lists under "Run"
+  frames:<name>  the GAS and FRAME_GAS tables and the two proof budgets of
+                 frames/test_rolling_account_frames.py, which the executable specification checks against
+                 the receipts when the test is filled
+  bench:<row>:<column>  a table row of bench/README.md; the column is `bytes`, `verify` or `with16`
+
+A claim names a file, a piece of text that picks the line, and the figures that line must carry. If a
+figure moves, the test that measures it fails first (CI runs the tests with the snapshot in check mode);
+once the snapshot is updated this script fails until the documents say the same.
+
+Not covered, because nothing in CI measures them: the `ef 12` row and the table of signer tries of the main
+README, the transactions on Sepolia, which are receipts and not measurements of this tree, and the figures
+of other projects in bench/README.md, which need their code.
+"""
+import ast
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+EXECUTE = "Rolling execute: whole transaction gas"
+BATCH = "Rolling executeBatch, 2 calls: whole transaction gas"
+RECOVER = "Rolling recover: whole transaction gas"
+SIG = "Rolling signature bytes (h=2)"
+FORS_SIG = "FORS signature bytes"
+VALIDATE = "validateUserOp with prefund: whole transaction gas"
+OPS = "handleOps, later operation with an empty inner call: whole transaction gas"
+OPS_FIRST = "handleOps, first operation of the account (storage call): whole transaction gas"
+OPS_ECDSA = "ECDSA baseline, handleOps, later operation, empty inner call: whole transaction gas"
+CREATE = "createAccount (clone): whole transaction gas"
+CLONE = "execute through a clone: whole transaction gas"
+OPS_CLONE = "handleOps through a clone, later operation, empty inner call: whole transaction gas"
+OP_SIG = "user operation signature field bytes"
+L1 = "rolling-xmss `l1`, tree of 1,024"
+EF = "rolling-xmss `ef`, tree of 1,024"
+FALCON = "ZKNOX ETHFALCON, `ZKNOX_falcon8`"
+
+
+def both(name, suffix=""):
+    return [f"old{suffix}:{name}", f"new{suffix}:{name}"]
+
+
+CLAIMS = [
+    # file, text that picks the line, figures the line must carry
+    ("README.md", "| `l1` (default)", ["old:" + SIG] + both(EXECUTE)),
+    ("README.md", "| `ef`: every size", ["old-ef:" + SIG] + both(EXECUTE, "-ef")),
+    ("README.md", "and it costs", ["new:" + EXECUTE]),
+    ("README.md", "`executeBatch` with two calls costs", ["old:" + BATCH]),
+    ("README.md", "| 2^12 (default)", ["old:" + EXECUTE]),
+    ("README.md", "| `validateUserOp` with prefund", both(VALIDATE)),
+    ("README.md", "| `handleOps` with one user operation, empty inner call", both(OPS)),
+    ("README.md", "| `handleOps`, first operation of an account", both(OPS_FIRST)),
+    ("README.md", "| the same steady-state operation with `ef`", both(OPS, "-ef")),
+    ("README.md", "from a minimal ECDSA account", both(OPS_ECDSA)),
+    ("README.md", "for the signature's proof frame", ["frames:call"]),
+    ("README.md", "from an ECDSA account and", ["frames:secp256k1", "frames:leansphincs"]),
+    ("README.md", "| Create an account through the factory", both(CREATE)),
+    ("README.md", "| `execute` through a clone", both(CLONE) + both(EXECUTE)),
+    ("README.md", "| `handleOps` through a clone", both(OPS_CLONE)),
+    ("README.md", "a FORS signature is", ["old:" + FORS_SIG, "old:" + RECOVER]),
+    ("README.md", "which is its calldata floor", ["new:" + RECOVER]),
+    ("README.md", "bytes and the cost", ["old-ef:" + FORS_SIG] + both(RECOVER, "-ef")),
+    ("README.md", "Verification alone, in a tree of 1,024 keys", [f"bench:{L1}:verify", f"bench:{EF}:verify"]),
+    ("README.md", "Falcon-512, verifies in", [f"bench:{FALCON}:verify"]),
+    ("docs/ERC-DRAFT.md", "| direct call", ["old:" + SIG] + both(EXECUTE)),
+    ("docs/ERC-DRAFT.md", "| user operation through EntryPoint", both(OPS)),
+    ("docs/ERC-DRAFT.md", "| the same from a minimal ECDSA account", both(OPS_ECDSA)),
+    ("docs/ERC-DRAFT.md", "| recovery,", ["old:" + FORS_SIG] + both(RECOVER)),
+    ("docs/TESTNET.md", "| `recover` with the stateless key, 3,352-byte", ["old:" + FORS_SIG, "new:" + RECOVER]),
+    ("frames/README.md", "| proof, validation, roll, one call to a contract",
+     ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
+    ("frames/README.md", "| proof, validation, roll, an ETH transfer",
+     ["frames:transfer", "frames:hot_proof", "frames:verify", "frames:roll"]),
+    ("frames/README.md", "| the same call, paid for by a sponsor",
+     ["frames:sponsored", "frames:hot_proof", "frames:verify_sponsored", "frames:roll"]),
+    ("frames/README.md", "| recovery: proof by the stateless key",
+     ["frames:recovery", "frames:recovery_proof", "frames:verify_recovery", "frames:roll_recovery"]),
+    ("frames/README.md", "| an account without code, secp256k1", ["frames:secp256k1"]),
+    ("frames/README.md", "| **this account**", ["old:" + SIG, "old:" + OP_SIG, "frames:call"]),
+    ("frames/README.md", "| an account that accepts one leanSPHINCS key", ["frames:leansphincs"]),
+    ("frames/README.md", "A direct `execute` of the same account costs", ["new:" + EXECUTE]),
+    ("frames/README.md", "a user operation through the ERC-4337 EntryPoint costs", ["new:" + OPS]),
+    ("frames/README.md", "so the budget is", ["frames:hot_proof"]),
+    ("frames/README.md", "the roll uses", ["frames:roll"]),
+    ("bench/README.md", "Verification of a signature of this repository's default set costs", [f"bench:{L1}:verify"]),
+    ("bench/README.md", "verifier found, Falcon-512, costs", [f"bench:{FALCON}:verify"]),
+]
+
+
+def read(path):
+    return open(os.path.join(ROOT, path), encoding="utf-8").read()
+
+
+def snapshot(rules, parameter_set):
+    return {k: int(v) for k, v in json.loads(read(f"gas/{rules}/{parameter_set}.json")).items()}
+
+
+def frames_figures():
+    """The GAS and FRAME_GAS tables and the proof budgets, read from the test without running it."""
+    found = {}
+    for node in ast.parse(read("frames/test_rolling_account_frames.py")).body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.targets[0], ast.Name):
+            continue
+        name = node.targets[0].id
+        if name in ("GAS", "FRAME_GAS"):
+            found.update(ast.literal_eval(node.value))
+        elif name == "HOT_PROOF_GAS":
+            found["hot_proof"] = ast.literal_eval(node.value)
+        elif name == "RECOVERY_PROOF_GAS":
+            found["recovery_proof"] = ast.literal_eval(node.value)
+    return found
+
+
+def bench_figures():
+    found = {}
+    for line in read("bench/README.md").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 6 and re.fullmatch(r"[\d,]+ B", cells[2]):
+            number = lambda cell: int(re.match(r"[\d,]+", cell).group().replace(",", ""))
+            found[cells[0]] = {"bytes": number(cells[2]), "verify": number(cells[3]), "with16": number(cells[4])}
+    return found
+
+
+def main():
+    sources = {
+        "old": snapshot("old-rules", "l1"),
+        "new": snapshot("amsterdam", "l1"),
+        "old-ef": snapshot("old-rules", "ef"),
+        "new-ef": snapshot("amsterdam", "ef"),
+        "frames": frames_figures(),
+    }
+    bench = bench_figures()
+
+    def value(ref):
+        kind, _, name = ref.partition(":")
+        if kind == "bench":
+            row, _, column = name.rpartition(":")
+            return bench[row][column]
+        return sources[kind][name]
+
+    if len({frozenset(sources[k]) for k in ("old", "new", "old-ef", "new-ef")}) != 1:
+        sys.exit("the snapshots in gas/ do not hold the same set of figures: run the tests for each of them again")
+
+    failures = []
+    for path, anchor, refs in CLAIMS:
+        lines = [line for line in read(path).splitlines() if anchor in line]
+        if len(lines) != 1:
+            failures.append(f"{path}: expected one line with {anchor!r}, found {len(lines)}")
+            continue
+        for ref in refs:
+            try:
+                number = f"{value(ref):,}"
+            except KeyError:
+                failures.append(f"{path}: no measured figure named {ref!r}")
+                continue
+            if not re.search(r"(?<![\d,])" + re.escape(number) + r"(?![\d,]*\d)", lines[0]):
+                failures.append(f"{path}: the line with {anchor!r} should say {number} ({ref})")
+
+    for line in failures:
+        print(line)
+    print(f"{len(CLAIMS)} lines of the documents checked against the measured figures, {len(failures)} wrong")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

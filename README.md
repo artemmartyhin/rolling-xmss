@@ -174,6 +174,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one stand for comparing verifiers |
+| `gas/` | every figure the tests measure, per set of gas rules and per parameter set; CI fails if one moves |
 | `audits/` | Slither and Aderyn reports of 3 December 2026 with a triage of every finding. They predate the frame-transaction code |
 | `src/reference/`, `test/reference/` | the starting point: plain WOTS+ with checksum chains and 32-byte hashes, XMSS and an account on top, written the obvious way. Kept as the baseline: an `execute` of that account costs 468,450 gas |
 
@@ -195,6 +196,12 @@ Switching the parameter set:
 
 `python tools/profile.py l1` restores the default. `--tries N` sets the signer's expected tries to 2^N.
 
+Every gas figure and signature size on this page that a test measures is written by that test to `gas/`:
+one directory per set of gas rules, one file per parameter set. `forge test` rewrites the file of the
+parameter set in force, so `git diff gas/` after a change shows what it cost. CI runs the tests with the
+snapshot in check mode, for both parameter sets, and `tools/check_figures.py` holds this page and the
+other documents to the snapshot.
+
 ## Checks
 
     forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
@@ -202,6 +209,9 @@ Switching the parameter set:
     python tools/formal.py            # symbolic checks of the account's logic (needs halmos)
     python tools/ref_verify.py        # second verifier, written from docs/SPEC.md, against the vectors
     python tools/ref_verify.py fuzz 2000 7   # the same on random valid and damaged signatures
+    forge test --gas-snapshot-check=true --gas-snapshot-emit=false   # no measured figure has moved
+    python tools/check_figures.py     # the documents quote the measured figures
+    python tools/bench_chart.py       # redraw the charts from the tables of bench/README.md
     python tools/security_bounds.py l1   # the bound of ePrint 2025/055 for a profile
 
 Static analysis reports of an earlier version of the code, with the reasoning for every accepted finding,

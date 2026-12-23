@@ -144,13 +144,13 @@ contract RollingAccountFactoryTest is SignerTest {
     /// What a clone costs to create and to use, as whole transactions.
     function test_gas_clone() public {
         factory.createAccount(keccak256("gas seed"), root0, H, recKey, ep);
-        emit log_named_uint("createAccount (clone): whole transaction gas", _lastTxGas());
+        _record("createAccount (clone): whole transaction gas", _lastTxGas());
 
         address to = address(0xBEEF);
         bytes32 next = _tsRoot(H, 1);
         bytes memory sig = _tsSign(H, 0, acct.digest(to, 0, "", next));
         (bool ok,) = address(acct).call(abi.encodeCall(RollingAccount.execute, (to, 0, "", next, sig)));
         assertTrue(ok);
-        emit log_named_uint("execute through a clone: whole transaction gas", _lastTxGas());
+        _record("execute through a clone: whole transaction gas", _lastTxGas());
     }
 }

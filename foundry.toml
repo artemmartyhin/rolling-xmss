@@ -13,7 +13,11 @@ fs_permissions = [
 ffi = true
 # every top-level call in a test runs as its own transaction, so reported gas includes the 21000 base and calldata
 isolate = true
-gas_reports = ["WOTSPlus", "XMSS", "PQAccount"]
+# Figures the documents quote, written by the tests through `_record` (test/utils/Recorded.sol): one
+# directory per set of gas rules, one file per parameter set. With
+#   forge test --gas-snapshot-check=true --gas-snapshot-emit=false
+# a figure that moved fails the run; a plain `forge test` rewrites the file, and the diff shows what moved.
+snapshots = "gas/old-rules"
 
 [fmt]
 line_length = 120
@@ -31,6 +35,7 @@ ignore = ["src/reference/**", "test/reference/**"]
 # FOUNDRY_PROFILE=amsterdam forge test
 [profile.amsterdam]
 evm_version = "amsterdam"
+snapshots = "gas/amsterdam"
 
 # Symbolic checks of the account's logic (test/formal, run with halmos). In this profile the two signature
 # verifiers are replaced by oracles, so nothing but test/formal makes sense here.

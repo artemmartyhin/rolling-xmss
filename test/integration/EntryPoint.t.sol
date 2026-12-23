@@ -80,8 +80,8 @@ contract EntryPointIntegrationTest is SignerTest {
         assertEq(EP.getNonce(address(acct), 0), 1);
         assertLt(address(acct).balance, before); // the account paid for itself
 
-        emit log_named_uint("handleOps, first operation of the account (storage call): whole transaction gas", gasUsed);
-        emit log_named_uint("user operation signature field bytes", op.signature.length);
+        _record("handleOps, first operation of the account (storage call): whole transaction gas", gasUsed);
+        _record("user operation signature field bytes", op.signature.length);
 
         // Steady state: the account's nonce and deposit slots in the EntryPoint already exist, and the
         // inner call is an empty call, so what is measured is the account plus the EntryPoint itself.
@@ -89,7 +89,7 @@ contract EntryPointIntegrationTest is SignerTest {
             _op(abi.encodeCall(RollingAccount4337.executeFromEntryPoint, (address(0xBEEF), 0, "")), 2);
         _sign(op2, 1, 0);
         _handle(op2);
-        emit log_named_uint("handleOps, later operation with an empty inner call: whole transaction gas", _lastTxGas());
+        _record("handleOps, later operation with an empty inner call: whole transaction gas", _lastTxGas());
     }
 
     /// The same flow with an account made by the factory: a 130-byte clone instead of a full contract.
@@ -110,9 +110,7 @@ contract EntryPointIntegrationTest is SignerTest {
         uint256 gasUsed = _lastTxGas();
         (, uint64 nonce) = acct.keyState();
         assertEq(nonce, 2);
-        emit log_named_uint(
-            "handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed
-        );
+        _record("handleOps through a clone, later operation, empty inner call: whole transaction gas", gasUsed);
     }
 
     /// Baseline: the same two operations from the smallest possible ECDSA account, through the same
@@ -133,9 +131,7 @@ contract EntryPointIntegrationTest is SignerTest {
             gasUsed = _lastTxGas();
         }
         assertEq(EP.getNonce(address(e), 0), 2);
-        emit log_named_uint(
-            "ECDSA baseline, handleOps, later operation, empty inner call: whole transaction gas", gasUsed
-        );
+        _record("ECDSA baseline, handleOps, later operation, empty inner call: whole transaction gas", gasUsed);
     }
 
     /// Two operations in a row: the second is signed by the tree the first one installed.

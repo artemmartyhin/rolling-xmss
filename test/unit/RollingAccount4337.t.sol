@@ -185,6 +185,6 @@ contract RollingAccount4337Test is SignerTest {
         vm.prank(EP);
         uint256 v = acct.validateUserOp(op, h, 0.01 ether);
         assertEq(v, 0);
-        emit log_named_uint("validateUserOp with prefund: whole transaction gas", _lastTxGas());
+        _record("validateUserOp with prefund: whole transaction gas", _lastTxGas());
     }
 }

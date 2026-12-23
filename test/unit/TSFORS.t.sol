@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Recorded} from "test/utils/Recorded.sol";
 import {TSFORS} from "src/libraries/TSFORS.sol";
 
 contract ForsHarness {
@@ -22,7 +22,7 @@ contract ForsHarness {
 }
 
 /// Vectors: test/vectors/fors.json (from `signer fors-vectors`). The Rust verifier in signer/src/fors.rs is the reference.
-contract TSFORSTest is Test {
+contract TSFORSTest is Recorded {
     ForsHarness h;
     string json;
 
@@ -93,7 +93,7 @@ contract TSFORSTest is Test {
             vm.parseJsonBytes32(json, _key(0, "msg")),
             vm.parseJsonBytes(json, _key(0, "sigBytes"))
         );
-        emit log_named_uint("FORS verify gas (library call only)", g);
-        emit log_named_uint("FORS signature bytes", TSFORS.SIG_LEN);
+        _record("FORS verify gas (library call only)", g);
+        _record("FORS signature bytes", TSFORS.SIG_LEN);
     }
 }

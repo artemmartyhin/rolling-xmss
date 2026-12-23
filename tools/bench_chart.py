@@ -1,36 +1,76 @@
-"""Draw docs/img/bench.svg and docs/img/bench_pq.svg from the figures in bench/README.md.
+"""Draw docs/img/bench.svg and docs/img/bench_pq.svg from the tables in bench/README.md.
 
-    python tools/bench_chart.py
+    python tools/bench_chart.py           draw the two SVG files
+    python tools/bench_chart.py --png     also render the PNG copies the READMEs embed (needs resvg-py:
+                                          uv run --with resvg-py python tools/bench_chart.py --png)
+
+The numbers are read from the tables, never typed here: a chart cannot disagree with the page it
+illustrates. While reading them the script also checks the two computed columns of every row. CI redraws
+the charts and fails if the committed SVG files differ.
 
 Static images for posts: one horizontal bar per verifier, verification gas plus the calldata price of the
-signature (16 gas per byte), sorted by the total. Colours: slots 1 and 2 of a palette checked for
-colour-blind separation; names and numbers are in text ink, never in the series colour.
+signature (16 gas per byte), sorted by the total. Names and numbers are in text ink, never in the series
+colour.
 """
-HASH = [  # name, kind, signature bytes, verification gas
-    ("rolling-xmss", "208-bit hashes · stateful (1,024 keys)", 1198, 26498),
-    ("rolling-xmss", "128-bit hashes · stateful (1,024 keys)", 700, 24179),
-    ("QVault", "stateful (1,024 keys)", 916, 46759),
-    ("RivaLabs FORS+C", "one key per transaction", 2448, 33124),
-    ("RivaLabs WOTS+C", "one key per transaction · no tree", 468, 67593),
-    ("leanSphincs-s (SPHINCS-)", "stateless", 4164, 40216),
-    ("leanSphincs-f (SPHINCS-)", "stateless", 4660, 45352),
-    ("leanSphincs (SPHINCS-)", "stateless", 5684, 54434),
-    ("Quanta", "stateful (1,024 keys)", 2656, 122440),
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PAGE = os.path.join(ROOT, "bench", "README.md")
+
+# Rows of the hash-based chart: label, description, name of the row in the table.
+HASH = [
+    ("rolling-xmss", "208-bit hashes · stateful (1,024 keys)", "rolling-xmss `ef`, tree of 1,024"),
+    ("rolling-xmss", "128-bit hashes · stateful (1,024 keys)", "rolling-xmss `l1`, tree of 1,024"),
+    ("QVault", "stateful (1,024 keys)", "QVault"),
+    ("RivaLabs FORS+C", "one key per transaction", "RivaLabs FORS+C"),
+    ("RivaLabs WOTS+C", "one key per transaction · no tree", "RivaLabs WOTS+C"),
+    ("leanSphincs-s (SPHINCS-)", "stateless", "leanSphincs-s (SPHINCS-)"),
+    ("leanSphincs-f (SPHINCS-)", "stateless", "leanSphincs-f (SPHINCS-)"),
+    ("leanSphincs (SPHINCS-)", "stateless", "leanSphincs (SPHINCS-)"),
+    ("Quanta", "stateful (1,024 keys)", "Quanta"),
 ]
 # Every scheme family, the cheapest verifier of each other project and both parameter sets of this one.
 # Lattice figures: the authors' own build.
 ALL = [
-    ("rolling-xmss", "hash-based · 128-bit hashes", 700, 24179),
-    ("rolling-xmss", "hash-based · 208-bit hashes", 1198, 26498),
-    ("QVault", "hash-based · stateful (1,024 keys)", 916, 46759),
-    ("RivaLabs FORS+C", "hash-based · one key per transaction", 2448, 33124),
-    ("RivaLabs WOTS+C", "hash-based · one key per transaction", 468, 67593),
-    ("leanSphincs-s (SPHINCS-)", "hash-based · stateless", 4164, 40216),
-    ("Quanta", "hash-based · stateful (1,024 keys)", 2656, 122440),
-    ("ZKNOX ETHFALCON", "lattice · Falcon-512", 1064, 344168),
-    ("ZKNOX ETHDILITHIUM", "lattice · ML-DSA-44", 2420, 485485),
-    ("WOTS-39 (w = 16)", "hash-based · one-time", 2144, 505230),
+    ("rolling-xmss", "hash-based · 128-bit hashes", "rolling-xmss `l1`, tree of 1,024"),
+    ("rolling-xmss", "hash-based · 208-bit hashes", "rolling-xmss `ef`, tree of 1,024"),
+    ("QVault", "hash-based · stateful (1,024 keys)", "QVault"),
+    ("RivaLabs FORS+C", "hash-based · one key per transaction", "RivaLabs FORS+C"),
+    ("RivaLabs WOTS+C", "hash-based · one key per transaction", "RivaLabs WOTS+C"),
+    ("leanSphincs-s (SPHINCS-)", "hash-based · stateless", "leanSphincs-s (SPHINCS-)"),
+    ("Quanta", "hash-based · stateful (1,024 keys)", "Quanta"),
+    ("ZKNOX ETHFALCON", "lattice · Falcon-512", "ZKNOX ETHFALCON, `ZKNOX_falcon8`"),
+    ("ZKNOX ETHDILITHIUM", "lattice · ML-DSA-44", "ZKNOX ETHDILITHIUM, `ZKNOX_dilithium`"),
+    ("WOTS-39 (w = 16)", "hash-based · one-time", "WOTS-39, w = 16"),
 ]
+
+
+def read_tables():
+    """Every table row of the page as name -> (signature bytes, verification gas), and the date of the results."""
+    text = open(PAGE, encoding="utf-8").read()
+    date = re.search(r"Results on (\d{4}-\d{2}-\d{2})", text).group(1)
+    rows = {}
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 6 or not re.fullmatch(r"[\d,]+ B", cells[2]):
+            continue
+        number = lambda cell: int(re.match(r"[\d,]+", cell).group().replace(",", ""))
+        size, verify, with16, at64 = number(cells[2]), number(cells[3]), number(cells[4]), number(cells[5])
+        if with16 != verify + 16 * size or at64 != 64 * size:
+            sys.exit(f"bench/README.md, row {cells[0]!r}: the computed columns do not follow from {size} B and {verify} gas")
+        rows[cells[0]] = (size, verify)
+    return rows, date
+
+
+def resolve(chart, rows):
+    missing = [row for _, _, row in chart if row not in rows]
+    if missing:
+        sys.exit(f"bench/README.md has no table row named {missing}")
+    return [(name, kind) + rows[row] for name, kind, row in chart]
+
+
 BLUE, ORANGE, INK, INK2, GRID, SURFACE = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6", "#ffffff"
 W, LEFT, RIGHT, TOP, ROW, BAR = 1100, 330, 110, 118, 46, 20
 fmt = lambda n: f"{n:,}"
@@ -68,16 +108,29 @@ def draw(path, data, title, subtitle, label, xmax, step):
         o.append(f'<text x="{x(total) + 8:.1f}" y="{y + 15}" font-size="14" font-weight="{weight}" fill="{INK}">{fmt(total)}</text>')
     o.append('</svg>')
     open(path, "w", encoding="utf-8", newline="\n").write("\n".join(o) + "\n")
-    print("wrote", path, W, "x", H)
+    print("wrote", os.path.relpath(path, ROOT).replace(os.sep, "/"), W, "x", H)
 
 
-draw("docs/img/bench.svg", HASH,
-     "Gas to verify one hash-based signature on the EVM",
-     "Verification plus 16 gas per signature byte. One stand, same compiler settings and procedure for all, 2026-12-22.",
-     "Gas to verify one hash-based signature on the EVM, seven verifiers, ours in two parameter sets",
-     180000, 30000)
-draw("docs/img/bench_pq.svg", ALL,
-     "Gas to verify one post-quantum signature on the EVM, without precompiles",
-     "Verification plus 16 gas per signature byte. Hash-based: one stand. Lattice: the authors' own build and benchmark. 2026-12-22.",
-     "Gas to verify one post-quantum signature on the EVM without precompiles: hash-based and lattice verifiers",
-     600000, 100000)
+def main():
+    rows, date = read_tables()
+    out = os.path.join(ROOT, "docs", "img")
+    draw(os.path.join(out, "bench.svg"), resolve(HASH, rows),
+         "Gas to verify one hash-based signature on the EVM",
+         f"Verification plus 16 gas per signature byte. One stand, same compiler settings and procedure for all, {date}.",
+         "Gas to verify one hash-based signature on the EVM, seven verifiers, ours in two parameter sets",
+         180000, 30000)
+    draw(os.path.join(out, "bench_pq.svg"), resolve(ALL, rows),
+         "Gas to verify one post-quantum signature on the EVM, without precompiles",
+         f"Verification plus 16 gas per signature byte. Hash-based: one stand. Lattice: the authors' own build and benchmark. {date}.",
+         "Gas to verify one post-quantum signature on the EVM without precompiles: hash-based and lattice verifiers",
+         600000, 100000)
+    if "--png" in sys.argv[1:]:
+        import resvg_py
+        for name in ("bench", "bench_pq"):
+            png = bytes(resvg_py.svg_to_bytes(svg_path=os.path.join(out, name + ".svg"), zoom=2))
+            open(os.path.join(out, name + ".png"), "wb").write(png)
+            print("wrote", os.path.join(out, name + ".png"))
+
+
+if __name__ == "__main__":
+    main()

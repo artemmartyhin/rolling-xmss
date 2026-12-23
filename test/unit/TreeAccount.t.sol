@@ -167,15 +167,15 @@ contract TreeAccountTest is SignerTest {
         (bool ok,) = address(a10).call(cd);
         uint256 total = _lastTxGas();
         assertTrue(ok);
-        emit log_named_uint("TreeAccount signature bytes (h=10)", sig.length);
-        emit log_named_uint("TreeAccount execute: calldata gas", _calldataGas(cd));
-        emit log_named_uint("TreeAccount execute: whole transaction gas", total);
-        emit log_named_uint("TreeAccount execute: on top of the 21000 base", total - 21000);
+        _record("TreeAccount signature bytes (h=10)", sig.length);
+        _record("TreeAccount execute: calldata gas", _calldataGas(cd));
+        _record("TreeAccount execute: whole transaction gas", total);
+        _record("TreeAccount execute: on top of the 21000 base", total - 21000);
 
         bytes32 r1 = bytes32(_signer("ts-root", ps, 10, 1, 0, false));
         sig = _signer("ts-sign", ps, 10, 1023, a10.rotateDigest(r1), true);
         a10.rotate(r1, sig);
-        emit log_named_uint("TreeAccount rotate: whole transaction gas", _lastTxGas());
+        _record("TreeAccount rotate: whole transaction gas", _lastTxGas());
 
         // the reference account (WOTS+ with checksum chains, 32-byte hashes, Solidity loops), same empty call
         bytes memory ps32 = abi.encodePacked(keccak256("test-pub"));
@@ -185,7 +185,7 @@ contract TreeAccountTest is SignerTest {
         cd = abi.encodeCall(PQAccount.execute, (to, 0, "", sig));
         (ok,) = address(old).call(cd);
         assertTrue(ok);
-        emit log_named_uint("reference PQAccount signature bytes (h=4)", sig.length);
-        emit log_named_uint("reference PQAccount execute: whole transaction gas", _lastTxGas());
+        _record("reference PQAccount signature bytes (h=4)", sig.length);
+        _record("reference PQAccount execute: whole transaction gas", _lastTxGas());
     }
 }

@@ -292,9 +292,9 @@ contract RollingAccountTest is SignerTest {
         uint256 total = _lastTxGas();
         assertTrue(ok);
         assertEq(sig.length, TSXMSS.SIG_FIXED + TSXMSS.N * H);
-        emit log_named_uint("Rolling signature bytes (h=2)", sig.length);
-        emit log_named_uint("Rolling execute: whole transaction gas", total);
-        emit log_named_uint("Rolling execute: on top of the 21000 base", total - 21000);
+        _record("Rolling signature bytes (h=2)", sig.length);
+        _record("Rolling execute: whole transaction gas", total);
+        _record("Rolling execute: on top of the 21000 base", total - 21000);
 
         // two empty calls in one batch, to compare with two separate transactions
         RollingAccount.Call[] memory c = new RollingAccount.Call[](2);
@@ -303,10 +303,10 @@ contract RollingAccountTest is SignerTest {
         bytes32 r2 = _root(2);
         sig = _sign(uint32(1 << H), acct.batchDigest(c, r2));
         acct.executeBatch(c, r2, sig);
-        emit log_named_uint("Rolling executeBatch, 2 calls: whole transaction gas", _lastTxGas());
+        _record("Rolling executeBatch, 2 calls: whole transaction gas", _lastTxGas());
 
         bytes32 r3 = _root(3);
         acct.recover(r3, _signRecovery(acct.recoverDigest(r3)));
-        emit log_named_uint("Rolling recover: whole transaction gas", _lastTxGas());
+        _record("Rolling recover: whole transaction gas", _lastTxGas());
     }
 }

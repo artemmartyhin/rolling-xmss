@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Recorded} from "test/utils/Recorded.sol";
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
 
 contract TsHarness {
@@ -26,7 +26,7 @@ contract TsHarness {
 }
 
 /// Vectors: test/vectors/ts.json (from `signer ts-vectors`). The Rust verifier in signer/src/ts.rs is the reference.
-contract TSXMSSTest is Test {
+contract TSXMSSTest is Recorded {
     TsHarness h;
     string json;
 
@@ -133,7 +133,7 @@ contract TSXMSSTest is Test {
             // only the left/right branch order in the tree climb may differ: a few gas per level
             assertApproxEqAbs(g, first, 40);
         }
-        emit log_named_uint("TS-XMSS h=4 verify gas (library call only)", first);
+        _record("TS-XMSS h=4 verify gas (library call only)", first);
         uint256 g10 = h.verifyGas(
             _b16(7, "pubSeed"),
             10,
@@ -141,7 +141,7 @@ contract TSXMSSTest is Test {
             vm.parseJsonBytes32(json, _key(7, "msg")),
             vm.parseJsonBytes(json, _key(7, "sigBytes"))
         );
-        emit log_named_uint("TS-XMSS h=10 verify gas (library call only)", g10);
-        emit log_named_uint("TS-XMSS h=10 signature bytes", vm.parseJsonBytes(json, _key(7, "sigBytes")).length);
+        _record("TS-XMSS h=10 verify gas (library call only)", g10);
+        _record("TS-XMSS h=10 signature bytes", vm.parseJsonBytes(json, _key(7, "sigBytes")).length);
     }
 }

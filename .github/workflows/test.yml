@@ -27,8 +27,22 @@ jobs:
       - name: Check formatting
         run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
 
-      - name: Test
-        run: forge test -vv
+      - name: Test, and hold every measured figure to the snapshot in gas/
+        run: |
+          forge test -vv --gas-snapshot-check=true --gas-snapshot-emit=false
+          FOUNDRY_PROFILE=amsterdam forge test --gas-snapshot-check=true --gas-snapshot-emit=false
+
+      - name: The documents quote the measured figures
+        run: python3 tools/check_figures.py
+
+      - name: Generated files are the ones their generators produce
+        run: |
+          python3 tools/profile.py l1
+          ./signer/target/release/signer ts-vectors test/vectors
+          ./signer/target/release/signer fors-vectors test/vectors
+          forge script script/FramesFixture.s.sol
+          python3 tools/bench_chart.py
+          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/FrameEnv.bin docs/img
 
       - name: Every state-changing function of the account is on the list the symbolic checks cover
         run: python3 tools/check_entry_points.py
@@ -37,6 +51,36 @@ jobs:
         run: |
           pipx install halmos
           python3 tools/formal.py
+
+      - name: Independent verifier, written from the specification, against the signer's vectors
+        run: |
+          python3 tools/ref_verify.py
+          python3 tools/ref_verify.py fuzz 300 7
+
+  ef:
+    name: The second parameter set, ef
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Switch the parameter set and rebuild what depends on it
+        run: |
+          python3 tools/profile.py ef
+          cd signer && cargo build --release && ./target/release/signer selftest && cd ..
+          ./signer/target/release/signer ts-vectors test/vectors
+          ./signer/target/release/signer fors-vectors test/vectors
+          forge script script/FramesFixture.s.sol
+
+      - name: Test, and hold every measured figure to the snapshot in gas/
+        run: |
+          forge test --gas-snapshot-check=true --gas-snapshot-emit=false
+          FOUNDRY_PROFILE=amsterdam forge test --gas-snapshot-check=true --gas-snapshot-emit=false
 
       - name: Independent verifier, written from the specification, against the signer's vectors
         run: |

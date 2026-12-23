@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Recorded} from "test/utils/Recorded.sol";
 import {TSXMSS} from "src/libraries/TSXMSS.sol";
 
 /// @title SignerTest
 /// @notice Base for tests that need real signatures: calls the Rust signer through FFI.
 /// @dev Build the signer first: `cd signer && cargo build --release`.
-abstract contract SignerTest is Test {
+abstract contract SignerTest is Recorded {
     string internal constant SIGNER = "signer/target/release/signer";
     /// @dev Secret seed of the hot signer.
     bytes32 internal constant SK = keccak256("test-sk");

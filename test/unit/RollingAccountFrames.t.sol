@@ -372,14 +372,14 @@ contract RollingAccountFramesTest is SignerTest {
         (bool ok,) = address(hot).staticcall(input);
         g -= gasleft();
         assertTrue(ok);
-        emit log_named_uint("TS-XMSS proof verifier, call included", g);
+        _record("TS-XMSS proof verifier, call included", g);
 
         input = abi.encodePacked(acct.recoveryClaimKey(), SIG_HASH, _coldProof());
         g = gasleft();
         (ok,) = address(cold).staticcall(input);
         g -= gasleft();
         assertTrue(ok);
-        emit log_named_uint("FORS proof verifier, call included", g);
+        _record("FORS proof verifier, call included", g);
     }
 
     /*//////////////////////////////////////////////////////////////

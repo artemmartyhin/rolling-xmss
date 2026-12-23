@@ -228,12 +228,48 @@ def everyday(
     return build(public + signer_hot(leaf, digest))
 
 
-def receipts(*statuses: int, payer: Address = ACCOUNT) -> TransactionReceipt:
-    """The expected receipt: who pays, and how each frame ends."""
+# What the specification charges, in gas. The receipts are checked against these numbers when the tests
+# are filled, and tools/check_figures.py holds the documents to them, so a figure cannot move unnoticed.
+GAS = {
+    "call": 75_998,
+    "transfer": 81_998,
+    "sponsored": 79_556,
+    "failed_call": 76_002,
+    "recovery": 236_785,
+    "secp256k1": 21_809,
+    "leansphincs": 513_009,
+}
+FRAME_GAS = {
+    "verify": 7_881,
+    "verify_sponsored": 7_955,
+    "roll": 10_933,
+    "verify_recovery": 5_375,
+    "roll_recovery": 14_340,
+}
+
+
+def receipts(
+    *statuses: int,
+    payer: Address = ACCOUNT,
+    gas: int | None = None,
+    frame_gas: List[int | None] | None = None,
+) -> TransactionReceipt:
+    """
+    The expected receipt: who pays, how each frame ends, and, where given,
+    the gas of the whole transaction and of single frames.
+    """
+    frame_gas = frame_gas or [None] * len(statuses)
     return TransactionReceipt(
         payer=payer,
-        frame_receipts=[FrameReceipt(status=status) for status in statuses],
+        cumulative_gas_used=gas,
+        frame_receipts=[
+            FrameReceipt(status=status, gas_used=used)
+            for status, used in zip(statuses, frame_gas, strict=True)
+        ],
     )
+
+
+EVERYDAY_FRAMES = [HOT_PROOF_GAS, FRAME_GAS["verify"], FRAME_GAS["roll"], None]
 
 
 def rolled(next_root: bytes, number: int) -> int:
@@ -259,7 +295,9 @@ def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
     tx = everyday(
         account,
         [Frame(mode=Spec.MODE_SENDER, target=recipient, value=value)],
-        expected_receipt=receipts(OK, OK, OK, OK),
+        expected_receipt=receipts(
+            OK, OK, OK, OK, gas=GAS["transfer"], frame_gas=EVERYDAY_FRAMES
+        ),
     )
 
     state_test(
@@ -284,7 +322,9 @@ def test_call(state_test: StateTestFiller, pre: Alloc) -> None:
     tx = everyday(
         account,
         [Frame(mode=Spec.MODE_SENDER, target=target)],
-        expected_receipt=receipts(OK, OK, OK, OK),
+        expected_receipt=receipts(
+            OK, OK, OK, OK, gas=GAS["call"], frame_gas=EVERYDAY_FRAMES
+        ),
     )
 
     state_test(
@@ -305,7 +345,9 @@ def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> Non
     tx = everyday(
         account,
         [Frame(mode=Spec.MODE_SENDER, target=reverter)],
-        expected_receipt=receipts(OK, OK, OK, FAILED),
+        expected_receipt=receipts(
+            OK, OK, OK, FAILED, gas=GAS["failed_call"], frame_gas=EVERYDAY_FRAMES
+        ),
     )
 
     state_test(
@@ -344,7 +386,22 @@ def test_sponsored(state_test: StateTestFiller, pre: Alloc) -> None:
         account,
         [Frame(mode=Spec.MODE_SENDER, target=target)],
         change=sponsored,
-        expected_receipt=receipts(OK, OK, OK, OK, OK, payer=sponsor),
+        expected_receipt=receipts(
+            OK,
+            OK,
+            OK,
+            OK,
+            OK,
+            payer=sponsor,
+            gas=GAS["sponsored"],
+            frame_gas=[
+                HOT_PROOF_GAS,
+                FRAME_GAS["verify_sponsored"],
+                None,
+                FRAME_GAS["roll"],
+                None,
+            ],
+        ),
     )
 
     state_test(
@@ -495,7 +552,21 @@ def test_recovery(state_test: StateTestFiller, pre: Alloc) -> None:
     """
     account = deploy(pre)
 
-    tx = recovery(account, [], expected_receipt=receipts(OK, OK, OK))
+    tx = recovery(
+        account,
+        [],
+        expected_receipt=receipts(
+            OK,
+            OK,
+            OK,
+            gas=GAS["recovery"],
+            frame_gas=[
+                RECOVERY_PROOF_GAS,
+                FRAME_GAS["verify_recovery"],
+                FRAME_GAS["roll_recovery"],
+            ],
+        ),
+    )
 
     state_test(
         pre=pre,
@@ -532,6 +603,9 @@ def test_baseline_secp256k1(state_test: StateTestFiller, pre: Alloc) -> None:
     tx = Transaction(
         sender=sender,
         frames=[Frame.verify(), Frame.sender(target=target)],
+        expected_receipt=TransactionReceipt(
+            cumulative_gas_used=GAS["secp256k1"]
+        ),
     )
 
     state_test(pre=pre, tx=tx, post={sender: Account(nonce=1)})
@@ -562,6 +636,9 @@ def test_baseline_leansphincs(state_test: StateTestFiller, pre: Alloc) -> None:
         sender=sender,
         nonce=1,
         frames=[Frame.proof(owner), Frame.verify(), Frame.sender(target=target)],
+        expected_receipt=TransactionReceipt(
+            cumulative_gas_used=GAS["leansphincs"]
+        ),
     )
 
     state_test(pre=pre, tx=tx, post={sender: Account(nonce=2)})
