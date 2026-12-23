@@ -183,7 +183,9 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
     cd signer && cargo build --release && ./target/release/signer selftest && cd ..
     forge test -vv
 
-The account tests call the signer through FFI, so it has to be built first.
+The account tests call the signer through FFI, so it has to be built first. The gas figures are those of
+Foundry 1.8.1 (`foundryup --install v1.8.1`), the version CI is fixed to: later versions report the gas of
+a transaction before refunds, and the snapshot check described below will say so.
 
 Switching the parameter set:
 

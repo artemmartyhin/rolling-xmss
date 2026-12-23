@@ -122,6 +122,10 @@ abstract contract SignerTest is Recorded {
 
     /// @dev Gas of the last top-level call as a whole transaction (21000 base and calldata included;
     ///      forge isolates top-level calls). Second word of vm.lastCallGas(), decoded by hand.
+    ///      In Foundry 1.8.1, which CI is fixed to, that word is what a receipt would say: gas after
+    ///      refunds, state gas of the Amsterdam rules included. Foundry 1.11.0 returns gas before refunds
+    ///      there, which is 2,800 more for every `handleOps` (the EntryPoint's reentrancy guard) and would
+    ///      not be what the transaction pays. Do not move to a later version without changing this reader.
     function _lastTxGas() internal view returns (uint256 used) {
         (bool ok, bytes memory r) = address(vm).staticcall(abi.encodeWithSignature("lastCallGas()"));
         require(ok && r.length >= 64, "lastCallGas");

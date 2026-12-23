@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# The figures in gas/ are what Foundry 1.8.1 reports for a whole transaction: gas after refunds, state gas
+# included. Later versions changed what the cheatcode behind them returns (1.11.0 reports gas before
+# refunds), so the version is fixed here; see _lastTxGas in test/utils/SignerTest.sol.
+env:
+  FOUNDRY_VERSION: v1.8.1
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,6 +29,8 @@ jobs:
           ./target/release/signer selftest
 
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
 
       - name: Check formatting
         run: forge fmt --check src/libraries src/accounts src/verifiers src/factory src/interfaces test/unit test/integration test/utils bench/test script
@@ -68,6 +76,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
 
       - name: Switch the parameter set and rebuild what depends on it
         run: |
@@ -102,6 +112,8 @@ jobs:
         run: cargo build --release
 
       - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
 
       - name: Build the account, the proof verifiers and FrameEnv for the specification test
         run: forge script script/FramesFixture.s.sol
