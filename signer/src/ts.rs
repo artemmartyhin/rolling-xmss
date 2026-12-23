@@ -34,7 +34,10 @@ pub fn epoch_keys(sk: &H, ps: &Seed, epoch: u32) -> (H, Seed) {
         return (*sk, *ps);
     }
     let e = be32(epoch);
-    (keccak(&[sk, b"ts-epoch", &e]), keccak(&[ps, &e])[..SEED_LEN].try_into().unwrap())
+    (
+        keccak(&[sk, b"ts-epoch", &e]),
+        keccak(&[ps, &e])[..SEED_LEN].try_into().unwrap(),
+    )
 }
 /// Where transaction number `nonce` lives for trees of height `h`: (epoch, tree index inside the epoch).
 pub fn locate(nonce: u64, h: u32) -> (u32, u32) {
@@ -90,7 +93,9 @@ pub fn digit_sum(d: &[u8; CHAINS]) -> u32 {
 /// Starting point of the randomizer search: a PRF of the secret seed, so an attacker who picks the
 /// message cannot predict rho.
 fn rho_base(sk: &H, leaf: u32, msg: &H) -> Rho {
-    keccak(&[sk, b"ts-rho", &be32(leaf), msg])[..RHO_LEN].try_into().unwrap()
+    keccak(&[sk, b"ts-rho", &be32(leaf), msg])[..RHO_LEN]
+        .try_into()
+        .unwrap()
 }
 /// Candidate number `ctr`: the base plus `ctr`, as a big-endian integer of RHO_LEN bytes. The whole base
 /// is secret, and stepping it costs no hash, so the search spends one hash per try.
@@ -127,16 +132,22 @@ pub fn find_rho(sk: &H, ps: &Seed, leaf: u32, msg: &H, from: u32) -> (Rho, u32) 
     try_find_rho(sk, ps, leaf, msg, from).expect("no randomizer within MAX_TRIES")
 }
 fn ots_pk(sk: &H, ps: &Seed, leaf: u32) -> Vec<V> {
-    (0..CHAINS as u32).map(|i| chain(ps, leaf, i, 0, WMAX, sk_i(sk, leaf, i))).collect()
+    (0..CHAINS as u32)
+        .map(|i| chain(ps, leaf, i, 0, WMAX, sk_i(sk, leaf, i)))
+        .collect()
 }
 /// levels[0] = 2^h leaf hashes of tree `tree`, levels[h] = [root].
 pub fn tree_levels(sk: &H, ps: &Seed, h: u32, tree: u32) -> Vec<Vec<V>> {
     let base = tree << h;
-    let mut levels: Vec<Vec<V>> = vec![(0..1u32 << h).map(|i| leaf_hash(ps, base + i, &ots_pk(sk, ps, base + i))).collect()];
+    let mut levels: Vec<Vec<V>> = vec![(0..1u32 << h)
+        .map(|i| leaf_hash(ps, base + i, &ots_pk(sk, ps, base + i)))
+        .collect()];
     for j in 1..=h {
         let prev = levels.last().unwrap();
         let first = base >> j;
-        let next = (0..prev.len() / 2).map(|i| node(ps, j, first + i as u32, &prev[2 * i], &prev[2 * i + 1])).collect();
+        let next = (0..prev.len() / 2)
+            .map(|i| node(ps, j, first + i as u32, &prev[2 * i], &prev[2 * i + 1]))
+            .collect();
         levels.push(next);
     }
     levels
@@ -175,12 +186,18 @@ pub fn verify(ps: &Seed, h: u32, root: &V, msg: &H, sig: &[u8]) -> bool {
         return false;
     }
     let el = |k: usize| -> V { sig[CHAINS_OFF + N * k..CHAINS_OFF + N * (k + 1)].try_into().unwrap() };
-    let pk: Vec<V> = (0..CHAINS).map(|i| chain(ps, leaf, i as u32, d[i] as u32, WMAX - d[i] as u32, el(i))).collect();
+    let pk: Vec<V> = (0..CHAINS)
+        .map(|i| chain(ps, leaf, i as u32, d[i] as u32, WMAX - d[i] as u32, el(i)))
+        .collect();
     let mut n = leaf_hash(ps, leaf, &pk);
     let mut idx = leaf;
     for j in 1..=h {
         let sib = el(CHAINS + j as usize - 1);
-        n = if idx & 1 == 0 { node(ps, j, idx >> 1, &n, &sib) } else { node(ps, j, idx >> 1, &sib, &n) };
+        n = if idx & 1 == 0 {
+            node(ps, j, idx >> 1, &n, &sib)
+        } else {
+            node(ps, j, idx >> 1, &sib, &n)
+        };
         idx >>= 1;
     }
     &n == root
@@ -210,10 +227,16 @@ mod tests {
             let x = digits(&ps, leaf, &rho, &[9u8; 32]);
             if digit_sum(&x) == TARGET {
                 hits += 1;
-                assert!(!x.iter().zip(d.iter()).all(|(a, b)| a >= b), "a different codeword dominated the signed one");
+                assert!(
+                    !x.iter().zip(d.iter()).all(|(a, b)| a >= b),
+                    "a different codeword dominated the signed one"
+                );
             }
         }
-        assert!(hits > 100, "the search did not reach the target sum often enough to mean anything");
+        assert!(
+            hits > 100,
+            "the search did not reach the target sum often enough to mean anything"
+        );
     }
 
     /// Fraction of target-sum codewords a forger can open after `k` signatures by one leaf, estimated on
@@ -259,10 +282,16 @@ mod tests {
         let root = root(&sk, &ps, h, 0);
         let signed: Vec<H> = (0..16u8).map(|i| [10 + i; 32]).collect();
         let sigs: Vec<Vec<u8>> = signed.iter().map(|m| sign(&sk, &ps, h, leaf, m)).collect();
-        let ds: Vec<[u8; CHAINS]> = sigs.iter().zip(&signed).map(|(s, m)| digits(&ps, leaf, &rho_of(s), m)).collect();
+        let ds: Vec<[u8; CHAINS]> = sigs
+            .iter()
+            .zip(&signed)
+            .map(|(s, m)| digits(&ps, leaf, &rho_of(s), m))
+            .collect();
 
         // what the forger knows: for each chain, the signature that reveals it lowest
-        let lowest: Vec<usize> = (0..CHAINS).map(|i| (0..ds.len()).min_by_key(|&j| ds[j][i]).unwrap()).collect();
+        let lowest: Vec<usize> = (0..CHAINS)
+            .map(|i| (0..ds.len()).min_by_key(|&j| ds[j][i]).unwrap())
+            .collect();
 
         let target: H = *b"pay everything to the attacker!!";
         assert!(!signed.contains(&target));

@@ -24,6 +24,7 @@
 //!     following silently;
 //!   * a wallet can be split for a second device: each half owns its own leaves of every tree, so the two
 //!     can sign at the same moment and never share a one-time key.
+//!
 //! What nothing here can prevent: a raw copy of the file, or an old backup put back, used to sign a
 //! different message for the same transaction number. The copy looks exactly like the original.
 //! On Windows the rename that puts the new state in place is not forced to disk, so a power cut right
@@ -133,7 +134,11 @@ impl Lock {
 /// Nothing secret is ever printed through `{:?}`.
 impl std::fmt::Debug for Wallet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Wallet({} {}, height {}, transaction {})", self.kind, self.pub_seed, self.height, self.nonce)
+        write!(
+            f,
+            "Wallet({} {}, height {}, transaction {})",
+            self.kind, self.pub_seed, self.height, self.nonce
+        )
     }
 }
 
@@ -198,10 +203,15 @@ impl Wallet {
     ) -> Result<Wallet, String> {
         let mut w = Wallet::new(kind, height, sk_seed, pub_seed)?;
         if kind == "hot" {
-            let (chain_nonce, chain_key) = chain.ok_or("a hot wallet is restored at a transaction number and the key in force there")?;
+            let (chain_nonce, chain_key) =
+                chain.ok_or("a hot wallet is restored at a transaction number and the key in force there")?;
             if let Some((first, count)) = range {
                 if count == 0 || first.checked_add(count).is_none_or(|end| end > 1u32 << height) {
-                    return Err(format!("leaves {first}..{} are not inside a tree of {} leaves", first as u64 + count as u64, 1u32 << height));
+                    return Err(format!(
+                        "leaves {first}..{} are not inside a tree of {} leaves",
+                        first as u64 + count as u64,
+                        1u32 << height
+                    ));
                 }
                 (w.leaf_first, w.leaf_count) = (first, count);
             }
@@ -225,7 +235,11 @@ impl Wallet {
         let mut w: Wallet = serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if w.profile != ts::PROFILE {
-            return Err(format!("wallet was made for profile {}, this signer is built for {}", w.profile, ts::PROFILE));
+            return Err(format!(
+                "wallet was made for profile {}, this signer is built for {}",
+                w.profile,
+                ts::PROFILE
+            ));
         }
         w.check_shape()?;
         match (&w.sk_seed, &w.secret) {
@@ -234,7 +248,11 @@ impl Wallet {
                 w.check_mac()?;
             }
             (None, Some(_)) => {}
-            _ => return Err("wallet file must hold the secret either in the clear or sealed, not both or neither".into()),
+            _ => {
+                return Err(
+                    "wallet file must hold the secret either in the clear or sealed, not both or neither".into(),
+                )
+            }
         }
         Ok(w)
     }
@@ -244,7 +262,10 @@ impl Wallet {
     fn check_shape(&self) -> Result<(), String> {
         let bad = |what: &str| Err(format!("the wallet file is damaged or was edited: {what}"));
         if self.version == 0 || self.version > FORMAT_VERSION {
-            return Err(format!("wallet file format {} is not one this signer knows", self.version));
+            return Err(format!(
+                "wallet file format {} is not one this signer knows",
+                self.version
+            ));
         }
         if self.kind != "hot" && self.kind != "recovery" {
             return bad("unknown kind");
@@ -275,7 +296,11 @@ impl Wallet {
         let mut w: Wallet = serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if w.profile != ts::PROFILE {
-            return Err(format!("wallet was made for profile {}, this signer is built for {}", w.profile, ts::PROFILE));
+            return Err(format!(
+                "wallet was made for profile {}, this signer is built for {}",
+                w.profile,
+                ts::PROFILE
+            ));
         }
         if w.version != 1 || !w.mac.is_empty() {
             return Err("this file already carries an integrity code; there is nothing to upgrade".into());
@@ -285,7 +310,11 @@ impl Wallet {
         match (&w.sk_seed, &w.secret) {
             (Some(sk), None) => w.unlocked = Some(unhex::<32>(sk)?),
             (None, Some(_)) => w.unseal(&password()?)?,
-            _ => return Err("wallet file must hold the secret either in the clear or sealed, not both or neither".into()),
+            _ => {
+                return Err(
+                    "wallet file must hold the secret either in the clear or sealed, not both or neither".into(),
+                )
+            }
         }
         w.save(path)?;
         Ok(w)
@@ -327,10 +356,23 @@ impl Wallet {
         let nonce: [u8; 12] = random32()?[..12].try_into().unwrap();
         let key = Wallet::kdf(password, &salt, log_n, SCRYPT_R, SCRYPT_P)?;
         let ct = ChaCha20Poly1305::new((&key).into())
-            .encrypt((&nonce).into(), Payload { msg: &sk, aad: &self.aad() })
+            .encrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: &sk,
+                    aad: &self.aad(),
+                },
+            )
             .map_err(|_| "encryption failed")?;
-        self.secret =
-            Some(Sealed { kdf: "scrypt".into(), log_n, r: SCRYPT_R, p: SCRYPT_P, salt: hx(&salt), nonce: hx(&nonce), ciphertext: hx(&ct) });
+        self.secret = Some(Sealed {
+            kdf: "scrypt".into(),
+            log_n,
+            r: SCRYPT_R,
+            p: SCRYPT_P,
+            salt: hx(&salt),
+            nonce: hx(&nonce),
+            ciphertext: hx(&ct),
+        });
         self.sk_seed = None;
         Ok(())
     }
@@ -354,7 +396,13 @@ impl Wallet {
         let key = Wallet::kdf(password, &unh(&s.salt)?, s.log_n, s.r, s.p)?;
         let nonce: [u8; 12] = unh(&s.nonce)?.try_into().map_err(|_| "bad nonce")?;
         let sk = ChaCha20Poly1305::new((&key).into())
-            .decrypt((&nonce).into(), Payload { msg: &unh(&s.ciphertext)?, aad: &self.aad() })
+            .decrypt(
+                (&nonce).into(),
+                Payload {
+                    msg: &unh(&s.ciphertext)?,
+                    aad: &self.aad(),
+                },
+            )
             .map_err(|_| "wrong password, or the wallet file was altered")?;
         self.unlocked = Some(sk.try_into().map_err(|_| "bad secret length")?);
         Ok(())
@@ -387,14 +435,18 @@ impl Wallet {
 
     fn check_mac(&self) -> Result<(), String> {
         if self.mac.is_empty() && self.version < FORMAT_VERSION {
-            return Err("the wallet file has no integrity code. If it is a file of yours written by an older \
+            return Err(
+                "the wallet file has no integrity code. If it is a file of yours written by an older \
                         signer, run wallet-upgrade on it once; otherwise do not sign with it"
-                .into());
+                    .into(),
+            );
         }
         if self.mac != self.compute_mac()? {
-            return Err("the wallet file does not match its integrity code: it was edited or damaged. \
+            return Err(
+                "the wallet file does not match its integrity code: it was edited or damaged. \
                         Do not sign with it; rebuild the wallet with wallet-restore"
-                .into());
+                    .into(),
+            );
         }
         Ok(())
     }
@@ -410,21 +462,28 @@ impl Wallet {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut f = options.open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        f.write_all(&serde_json::to_vec_pretty(&out).unwrap()).map_err(|e| e.to_string())?;
+        f.write_all(&serde_json::to_vec_pretty(&out).unwrap())
+            .map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
         fs::rename(&tmp, path).map_err(|e| e.to_string())?;
         // The new name lives in the directory, which has to reach the disk too.
         #[cfg(unix)]
         {
-            let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let dir = path
+                .parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            fs::File::open(dir)
+                .and_then(|d| d.sync_all())
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         Ok(())
     }
 
     fn sk(&self) -> Result<H, String> {
-        self.unlocked.ok_or_else(|| "the wallet is sealed; it needs its password".to_string())
+        self.unlocked
+            .ok_or_else(|| "the wallet is sealed; it needs its password".to_string())
     }
     pub fn seed(&self) -> Result<ts::Seed, String> {
         unhex::<{ ts::SEED_LEN }>(&self.pub_seed)
@@ -433,7 +492,9 @@ impl Wallet {
     /// Secret seed, public seed and first leaf index for the tree of transaction number `nonce`.
     fn tree_of(&self, nonce: u64) -> Result<(H, ts::Seed, u32), String> {
         if nonce >> (ts::LOG_LIFETIME - self.height) > u32::MAX as u64 {
-            return Err(format!("transaction number {nonce} is beyond what the key derivation covers"));
+            return Err(format!(
+                "transaction number {nonce} is beyond what the key derivation covers"
+            ));
         }
         let (epoch, tree) = ts::locate(nonce, self.height);
         let (sk, seed) = ts::epoch_keys(&self.sk()?, &self.seed()?, epoch);
@@ -470,9 +531,11 @@ impl Wallet {
     /// wallet BEFORE the returned one exists anywhere.
     pub fn split(&mut self) -> Result<Wallet, String> {
         if self.kind != "hot" {
-            return Err("a recovery wallet needs no split: it has no state, copy the file. Each copy counts \
+            return Err(
+                "a recovery wallet needs no split: it has no state, copy the file. Each copy counts \
                         its own signatures, so the copies together must stay within the key's budget"
-                .into());
+                    .into(),
+            );
         }
         let (first, count) = self.range();
         if count < 2 {
@@ -502,7 +565,10 @@ impl Wallet {
             return Err("only a hot wallet follows the chain".into());
         }
         if chain_nonce < self.nonce {
-            return Err(format!("the wallet is at transaction {}, ahead of {chain_nonce}", self.nonce));
+            return Err(format!(
+                "the wallet is at transaction {}, ahead of {chain_nonce}",
+                self.nonce
+            ));
         }
         if chain_nonce > self.nonce {
             self.nonce = chain_nonce;
@@ -561,19 +627,29 @@ impl Wallet {
 
     /// `sign`, and if `chain_key` is given, first check that the key in force on chain is the one this
     /// wallet derives for that transaction number. If it is not, somebody installed a key of their own.
-    pub fn sign_checked(&mut self, path: &Path, chain_nonce: u64, msg: &H, chain_key: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    pub fn sign_checked(
+        &mut self,
+        path: &Path,
+        chain_nonce: u64,
+        msg: &H,
+        chain_key: Option<&[u8]>,
+    ) -> Result<Vec<u8>, String> {
         if self.kind == "recovery" {
             return self.sign_recovery(path, msg);
         }
         let mut changed = self.sync(chain_nonce)?;
         if self.rhos.len() != self.signed.len() {
-            return Err("signed messages and their randomizers do not pair up; refusing to sign from this state".into());
+            return Err(
+                "signed messages and their randomizers do not pair up; refusing to sign from this state".into(),
+            );
         }
         if let Some(key) = chain_key {
             if !key_matches(key, &self.root(self.nonce)?) {
-                return Err("the key in force on chain is not one this wallet derives: the account was recovered to \
+                return Err(
+                    "the key in force on chain is not one this wallet derives: the account was recovered to \
                             another key. Refusing to sign"
-                    .into());
+                        .into(),
+                );
             }
         }
         let (sk, seed, base) = self.tree_of(self.nonce)?;
@@ -681,7 +757,14 @@ mod tests {
         word
     }
     fn restored(h: u32, nonce: u64, range: Option<(u32, u32)>) -> Result<Wallet, String> {
-        Wallet::restore("hot", h, [7; 32], [9; ts::SEED_LEN], Some((nonce, &key_on_chain(h, nonce))), range)
+        Wallet::restore(
+            "hot",
+            h,
+            [7; 32],
+            [9; ts::SEED_LEN],
+            Some((nonce, &key_on_chain(h, nonce))),
+            range,
+        )
     }
     fn edit(p: &Path, change: impl FnOnce(&mut serde_json::Value)) {
         let mut v: serde_json::Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
@@ -750,7 +833,10 @@ mod tests {
         // and it produces what the original wallet would have produced there
         let mut original = hot(2);
         original.adopt(6).unwrap();
-        assert_eq!(original.sign(&tmp("restore-o"), 6, &msg(1)).unwrap(), w.sign(&p, 6, &msg(1)).unwrap());
+        assert_eq!(
+            original.sign(&tmp("restore-o"), 6, &msg(1)).unwrap(),
+            w.sign(&p, 6, &msg(1)).unwrap()
+        );
     }
 
     #[test]
@@ -780,7 +866,10 @@ mod tests {
         assert_eq!(r.signed.len(), 2);
         assert!(r.sign(&pr, 0, &msg(9)).is_err());
         // from the next transaction on the two devices sign at the same moment and never meet
-        let mut leaves = vec![leaf_of(&a.sign(&pa, 1, &msg(1)).unwrap()), leaf_of(&a.sign(&pa, 1, &msg(2)).unwrap())];
+        let mut leaves = vec![
+            leaf_of(&a.sign(&pa, 1, &msg(1)).unwrap()),
+            leaf_of(&a.sign(&pa, 1, &msg(2)).unwrap()),
+        ];
         leaves.push(leaf_of(&r.sign(&pr, 1, &msg(3)).unwrap()));
         leaves.push(leaf_of(&r.sign(&pr, 1, &msg(4)).unwrap()));
         assert_eq!(leaves, vec![4, 5, 6, 7]);
@@ -834,7 +923,10 @@ mod tests {
         w.seal("correct horse", 4).unwrap();
         w.save(&p).unwrap();
         let text = fs::read_to_string(&p).unwrap();
-        assert!(!text.contains(&hex::encode([7u8; 32])), "the secret must not be in the file");
+        assert!(
+            !text.contains(&hex::encode([7u8; 32])),
+            "the secret must not be in the file"
+        );
         assert!(!text.contains("sk_seed"));
 
         let mut closed = Wallet::load(&p).unwrap();
@@ -906,7 +998,9 @@ mod tests {
                 v["version"] = 1.into();
                 v["mac"] = "".into();
             });
-            assert!(Wallet::open(&p, || Ok("pw".into())).unwrap_err().contains("no integrity code"));
+            assert!(Wallet::open(&p, || Ok("pw".into()))
+                .unwrap_err()
+                .contains("no integrity code"));
             // the same with the field removed, and with a current version
             edit(&p, |v| {
                 v.as_object_mut().unwrap().remove("mac");
@@ -922,7 +1016,10 @@ mod tests {
             }
             Wallet::upgrade(&p, || Ok("pw".into())).unwrap();
             assert!(Wallet::open(&p, || Ok("pw".into())).is_ok());
-            assert!(Wallet::upgrade(&p, || Ok("pw".into())).is_err(), "nothing to upgrade twice");
+            assert!(
+                Wallet::upgrade(&p, || Ok("pw".into())).is_err(),
+                "nothing to upgrade twice"
+            );
         }
     }
 
@@ -931,17 +1028,29 @@ mod tests {
         let p = tmp("shape");
         let w = hot(2);
         let cases: Vec<(&str, Box<dyn Fn(&mut serde_json::Value)>)> = vec![
-            ("leaves of another tree", Box::new(|v| (v["leaf_first"], v["leaf_count"]) = (4.into(), 2.into()))),
-            ("range past the tree", Box::new(|v| (v["leaf_first"], v["leaf_count"]) = (3.into(), 2.into()))),
+            (
+                "leaves of another tree",
+                Box::new(|v| (v["leaf_first"], v["leaf_count"]) = (4.into(), 2.into())),
+            ),
+            (
+                "range past the tree",
+                Box::new(|v| (v["leaf_first"], v["leaf_count"]) = (3.into(), 2.into())),
+            ),
             ("start without a count", Box::new(|v| v["leaf_first"] = 1.into())),
             ("height", Box::new(|v| v["height"] = 40.into())),
             ("kind", Box::new(|v| v["kind"] = "warm".into())),
             ("future format", Box::new(|v| v["version"] = 3.into())),
-            ("a message without its randomizer", Box::new(|v| v["signed"] = serde_json::json!(["0x01"]))),
-            ("more messages than leaves", Box::new(|v| {
-                v["signed"] = serde_json::json!(["a", "b", "c", "d", "e"]);
-                v["rhos"] = serde_json::json!(["", "", "", "", ""]);
-            })),
+            (
+                "a message without its randomizer",
+                Box::new(|v| v["signed"] = serde_json::json!(["0x01"])),
+            ),
+            (
+                "more messages than leaves",
+                Box::new(|v| {
+                    v["signed"] = serde_json::json!(["a", "b", "c", "d", "e"]);
+                    v["rhos"] = serde_json::json!(["", "", "", "", ""]);
+                }),
+            ),
         ];
         for (name, change) in cases {
             w.save(&p).unwrap();
@@ -961,7 +1070,9 @@ mod tests {
     #[test]
     fn a_state_that_could_not_be_written_releases_nothing() {
         let good = tmp("unwritten");
-        let nowhere = std::env::temp_dir().join("rolling-xmss-no-such-directory").join("w.json");
+        let nowhere = std::env::temp_dir()
+            .join("rolling-xmss-no-such-directory")
+            .join("w.json");
         let mut w = hot(2);
         w.save(&good).unwrap();
         assert!(w.sign(&nowhere, 0, &msg(1)).is_err());
@@ -991,7 +1102,10 @@ mod tests {
     fn nothing_secret_is_printed_by_debug() {
         let w = hot(2);
         let text = format!("{w:?}");
-        assert!(!text.contains(&hex::encode([7u8; 32])) && !text.contains("7, 7"), "{text}");
+        assert!(
+            !text.contains(&hex::encode([7u8; 32])) && !text.contains("7, 7"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1063,7 +1177,13 @@ mod tests {
 
         // every signature verifies under the same root, and the other device's transaction landing is normal
         let root = a.root(0).unwrap();
-        assert!(ts::verify(&b.seed().unwrap(), 2, &root, &msg(3), &b.sign(&pb, 0, &msg(3)).unwrap()));
+        assert!(ts::verify(
+            &b.seed().unwrap(),
+            2,
+            &root,
+            &msg(3),
+            &b.sign(&pb, 0, &msg(3)).unwrap()
+        ));
         let mut c = hot(2).split().unwrap(); // the second device, having signed nothing
         assert_eq!(leaf_of(&c.sign(&pb, 5, &msg(1)).unwrap()), (5 << 2) + 2);
 

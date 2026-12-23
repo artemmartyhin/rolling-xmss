@@ -1,0 +1,2 @@
+# The same line length as the Solidity sources (foundry.toml).
+max_width = 120

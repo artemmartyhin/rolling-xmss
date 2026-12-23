@@ -66,10 +66,14 @@ pub fn indices(ps: &Seed, r: &Rho, msg: &H) -> [u32; FORS_K] {
 }
 /// All levels of tree `tree`: levels[0] = leaf hashes, levels[FORS_A] = [root].
 fn levels(sk: &H, ps: &Seed, tree: u32) -> Vec<Vec<V>> {
-    let mut lv: Vec<Vec<V>> = vec![(0..1u32 << FORS_A).map(|j| leaf(ps, tree, j, &secret(sk, tree, j))).collect()];
+    let mut lv: Vec<Vec<V>> = vec![(0..1u32 << FORS_A)
+        .map(|j| leaf(ps, tree, j, &secret(sk, tree, j)))
+        .collect()];
     for h in 1..=FORS_A as u32 {
         let prev = lv.last().unwrap();
-        let next = (0..prev.len() / 2).map(|i| node(ps, tree, h, i as u32, &prev[2 * i], &prev[2 * i + 1])).collect();
+        let next = (0..prev.len() / 2)
+            .map(|i| node(ps, tree, h, i as u32, &prev[2 * i], &prev[2 * i + 1]))
+            .collect();
         lv.push(next);
     }
     lv
@@ -107,13 +111,17 @@ pub fn verify(ps: &Seed, pk: &V, msg: &H, sig: &[u8]) -> bool {
     let idx = indices(ps, &r, msg);
     let at = |k: usize| -> V { sig[RHO_LEN + N * k..RHO_LEN + N * (k + 1)].try_into().unwrap() };
     let mut roots = vec![];
-    for i in 0..FORS_K {
+    for (i, &first) in idx.iter().enumerate() {
         let base = i * (FORS_A + 1);
-        let mut j = idx[i];
+        let mut j = first;
         let mut n = leaf(ps, i as u32, j, &at(base));
         for h in 1..=FORS_A {
             let sib = at(base + h);
-            n = if j & 1 == 0 { node(ps, i as u32, h as u32, j >> 1, &n, &sib) } else { node(ps, i as u32, h as u32, j >> 1, &sib, &n) };
+            n = if j & 1 == 0 {
+                node(ps, i as u32, h as u32, j >> 1, &n, &sib)
+            } else {
+                node(ps, i as u32, h as u32, j >> 1, &sib, &n)
+            };
             j >>= 1;
         }
         roots.push(n);
@@ -134,7 +142,11 @@ mod tests {
         assert_eq!(s1.len(), SIG_LEN);
         assert!(verify(&ps, &pk, &m1, &s1));
         assert!(!verify(&ps, &pk, &m2, &s1));
-        assert_eq!(sign(&sk, &ps, &m1), s1, "no state and no randomness: the same message gives the same signature");
+        assert_eq!(
+            sign(&sk, &ps, &m1),
+            s1,
+            "no state and no randomness: the same message gives the same signature"
+        );
         let mut bad = s1.clone();
         bad[RHO_LEN + 3] ^= 1;
         assert!(!verify(&ps, &pk, &m1, &bad));
