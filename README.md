@@ -1,5 +1,13 @@
 # rolling-xmss
 
+[![tests](https://github.com/artemmartyhin/rolling-xmss/actions/workflows/test.yml/badge.svg)](https://github.com/artemmartyhin/rolling-xmss/actions/workflows/test.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Solidity 0.8.28](https://img.shields.io/badge/Solidity-0.8.28-363636?logo=solidity)](foundry.toml)
+[![live on Sepolia](https://img.shields.io/badge/Sepolia-live-627EEA?logo=ethereum&logoColor=white)](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2)
+[![article on HackMD](https://img.shields.io/badge/article-HackMD-4A4A4A?logo=hackmd&logoColor=white)](https://hackmd.io/CeyPQIFgR66dk_pVIkLZJA)
+[![discussion on Ethereum Magicians](https://img.shields.io/badge/discussion-Ethereum%20Magicians-6C3FC5)](https://ethereum-magicians.org/t/eip-8141-frame-transaction/27617/226)
+[![X: @martiukhin](https://img.shields.io/badge/X-%40martiukhin-000000?logo=x&logoColor=white)](https://x.com/martiukhin)
+
 A hash-based (post-quantum) smart account for the EVM built from keccak256 only, with one tiny XMSS tree
 per transaction.
 
