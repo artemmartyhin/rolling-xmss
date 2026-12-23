@@ -1,6 +1,6 @@
 # The account as a sender of frame transactions (EIP-8141)
 
-**Status: runs on the executable specification of the Bogota devnet.** Fourteen frame transactions sent by
+**Status: runs on the executable specification of the Bogota devnet.** Fifteen frame transactions sent by
 this account, signed by the Rust signer, are processed by `ethereum/execution-specs` at commit `4e1f4b2`
 (branch `devnets/bogota/3`, 7 December 2026) with the expected receipts and post-state. Not run on a client
 or a network. The EIP is a draft and has changed between devnet releases; the text of the EIP has moved
@@ -10,6 +10,7 @@ again since this commit, see [What the current text changes](#what-the-current-t
 |---|---|---|---|---|
 | proof, validation, roll, one call to a contract | 75,998 gas | 29,500 | 7,881 | 10,933 |
 | proof, validation, roll, an ETH transfer | 81,998 | 29,500 | 7,881 | 10,933 |
+| the same call, paid for by a sponsor | 79,556 | 29,500 | 7,955 | 10,933 |
 | recovery: proof by the stateless key, validation, roll | 236,785 | 53,000 | 5,375 | 14,340 |
 
 Two more transactions run in the same test for comparison, each making the same call to a contract:
@@ -115,7 +116,7 @@ was wrong twice. Both are fixed; they are recorded here because they are the arg
 | `test/utils/MockFrameEnv.sol` | a stand-in for `FrameEnv` in a local EVM, which has no frame opcodes |
 | `test/unit/RollingAccountFrames.t.sol` | 23 tests: the account's decisions against the stand-in, and the two verifiers called directly |
 | `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of the four contracts, built with the test keys |
-| `frames/test_rolling_account_frames.py` | 14 frame transactions of this account and 2 for comparison, for the test framework of `ethereum/execution-specs` |
+| `frames/test_rolling_account_frames.py` | 15 frame transactions of this account and 2 for comparison, for the test framework of `ethereum/execution-specs` |
 
 `FrameEnv.bin` is the output of
 
@@ -142,6 +143,7 @@ CI does the same.
 | Case | Expected |
 |---|---|
 | a call; an ETH transfer | every frame succeeds, the key has rolled, the transfer arrived |
+| a call paid for by a sponsor, whose payment approval sits between validation and the roll | every frame succeeds, the key has rolled, the sponsor paid and the account's balance is untouched |
 | the call after the roll reverts | the transaction stays valid, that frame fails, the key has rolled |
 | bad signature; a proof by a key of another tree; the key in force "proved" by a verifier that accepts everything | invalid transaction |
 | no roll frame; roll inside an atomic batch; roll with 49,999 gas; roll with value; roll aimed at another contract; an `ASSERT` frame at the end | invalid transaction |
@@ -155,14 +157,12 @@ On the executable specification: everything in the table above, which exercises 
 account's rules about the roll frame.
 
 In a local EVM with a stand-in for `FrameEnv` (`test/unit/RollingAccountFrames.t.sol`): the same decisions
-and a few more, such as a sponsored transaction where the account approves execution only, and the
-verifiers against wrong keys, wrong messages and malformed proofs.
+and a few more, and the verifiers against wrong keys, wrong messages and malformed proofs.
 
 Not tested:
 
 * **No client and no network.** The specification is the reference the clients are tested against, but it
   is not one of them.
-* **A sponsored transaction** is covered only against the stand-in.
 * **The symbolic checks** of `docs/FORMAL.md` do not cover this contract.
 
 ## What the public mempool admits

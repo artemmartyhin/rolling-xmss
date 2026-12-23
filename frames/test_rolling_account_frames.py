@@ -228,10 +228,10 @@ def everyday(
     return build(public + signer_hot(leaf, digest))
 
 
-def receipts(*statuses: int) -> TransactionReceipt:
-    """The expected receipt: the account pays, each frame ends as given."""
+def receipts(*statuses: int, payer: Address = ACCOUNT) -> TransactionReceipt:
+    """The expected receipt: who pays, and how each frame ends."""
     return TransactionReceipt(
-        payer=ACCOUNT,
+        payer=payer,
         frame_receipts=[FrameReceipt(status=status) for status in statuses],
     )
 
@@ -312,6 +312,49 @@ def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> Non
         pre=pre,
         tx=tx,
         post={account: Account(nonce=2, storage={0: rolled(hot_root(1), 1)})},
+    )
+
+
+def test_sponsored(state_test: StateTestFiller, pre: Alloc) -> None:
+    """
+    Somebody else pays. The account approves execution only, the sponsor's
+    VERIFY frame approves payment, and the roll is the first frame after
+    both: the account looks past VERIFY frames for it.
+    """
+    account = deploy(pre)
+    sponsor = pre.deploy_contract(
+        code=Op.APPROVE(0, 0, Spec.APPROVE_PAYMENT), balance=10**18
+    )
+    target = pre.deploy_contract(code="0x00")
+
+    def sponsored(frames: List[Frame]) -> None:
+        frames[1].flags = Spec.APPROVE_EXECUTION
+        frames.insert(
+            2,
+            Frame(
+                mode=Spec.MODE_VERIFY,
+                flags=Spec.APPROVE_PAYMENT,
+                target=sponsor,
+                gas_limit=VERIFY_GAS,
+                state_gas_limit=0,
+            ),
+        )
+
+    tx = everyday(
+        account,
+        [Frame(mode=Spec.MODE_SENDER, target=target)],
+        change=sponsored,
+        expected_receipt=receipts(OK, OK, OK, OK, OK, payer=sponsor),
+    )
+
+    state_test(
+        pre=pre,
+        tx=tx,
+        post={
+            account: Account(
+                nonce=2, balance=10**18, storage={0: rolled(hot_root(1), 1)}
+            )
+        },
     )
 
 
