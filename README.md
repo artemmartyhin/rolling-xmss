@@ -211,6 +211,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `docs/SECURITY.md`, `tools/security_bounds.py` | the scheme against the papers it comes from, and the bound of ePrint 2025/055 evaluated for each parameter set |
 | `test/formal/`, `docs/FORMAL.md`, `tools/formal.py` | 13 properties of the account's logic, proved symbolically for every answer a signature verifier could give, and a mutation run that checks the properties notice 16 planted bugs |
 | `tools/ref_verify.py` | a second verifier written from the specification alone, with its own Keccak-256, run against the signer's vectors |
+| `tools/bundler_op.py` | sends a user operation of a deployed account through a public ERC-4337 bundler |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one harness for comparing verifiers |
@@ -269,9 +270,11 @@ are in [audits/](audits/README.md). They predate the frame-transaction account a
   its state so that an edited file is refused, locks the file while signing, reports when the account
   moved without it, and can be split so that two devices never share a one-time key. What it cannot
   do is in the item on stateful signing below. There is no hardware signer.
-* ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM, not with a bundler:
-  the validation rules of ERC-7562 are followed by construction (own storage only) but not checked by a
-  simulator. The EIP-8141 variant runs on the executable specification of that EIP's devnet, not on a
+* ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where
+  two public bundlers accepted and included the account's operations
+  ([docs/TESTNET.md](docs/TESTNET.md)). The validation rules of ERC-7562 are followed by construction
+  (own storage only); how much of them a public bundler endpoint enforces cannot be seen from outside.
+  The EIP-8141 variant runs on the executable specification of that EIP's devnet, not on a
   client or a network, and the public mempool rules of the EIP's current text do not admit it: they allow
   only the protocol's own signature verifiers.
 * No ERC-1271. A one-time key that signs an off-chain message is spent without the chain knowing.

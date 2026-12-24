@@ -26,6 +26,21 @@ each step the root in the account equalled the root the wallet computes for the 
 The local tests under the Amsterdam profile gave 531,338 for creation, 73,429 for the empty direct call
 through a clone and exactly 236,440 for the recovery.
 
+### Through public bundlers
+
+`tools/bundler_op.py`, 2026-12-23, the `l1` account above. Each operation is an empty call from the account
+to itself with a 572-byte signature. It was submitted with `eth_sendUserOperation` and put on chain by the
+bundler's own key, not by this repository's.
+
+| Bundler | Bundle transaction | Sent by | Gas of the bundle transaction | Gas charged to the operation |
+|---|---|---|---|---|
+| Pimlico, public endpoint | `0x0ef69a1c62334d769b3510f094144b6f3355939868887763486db0813c85d4d8` | `0x4337d84ad7d2902a6641f5b6b799846df80b1b59` | 125,363 | 180,810 |
+| Candide, public endpoint | `0xd329399a77a3d608cd0b44b09e68cd326a955b9350a26ea18ccbd2d5b8e39437` | `0x3cfdc212769c890907bce93d3d8c2c53de6a7a89` | 125,315 | 180,499 |
+
+The charge is higher than the gas of the bundle because `preVerificationGas` is charged in full: 100,311
+by Pimlico's estimate for an operation of this size. After each operation the account's key was the root
+the wallet computes for the next tree.
+
 ### Conservative parameter set `ef` (26-byte hash values)
 
 | | Address or transaction | Gas |
@@ -205,9 +220,15 @@ operation from an account that is already deployed, add `ACCOUNT=<address>` to t
 It shows that the account validates and executes under the deployed EntryPoint, pays for itself, and that
 the wallet and the chain agree on the next key.
 
-It does not show that a public bundler accepts the operation. Bundlers simulate validation under the rules
-of ERC-7562. The account reads and writes only its own storage during validation, which those rules allow,
-but no bundler has checked it.
+That script is its own bundler. `tools/bundler_op.py` sends an operation of a deployed account through
+somebody else's:
+
+    python tools/bundler_op.py <account> wallets/hot.json            the bundler's gas figures, nothing signed
+    python tools/bundler_op.py <account> wallets/hot.json --send     sign and submit
+
+Bundlers simulate validation under the rules of ERC-7562. The account reads and writes only its own
+storage during validation, which those rules allow, and two public bundlers accepted its operations (table
+above). How much of ERC-7562 each of them enforces on a public endpoint cannot be seen from outside.
 
 The dry run on a fork is still useful for catching mistakes in the flow, but its gas figures are not the
 live network's.
