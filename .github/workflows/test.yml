@@ -156,4 +156,4 @@ jobs:
           cd execution-specs
           git apply ../frames/native/tsxmss-protocol-verifier.patch
           cp ../frames/native/test_rolling_account_native.py tests/bogota/eip8141_frame_transactions/
-          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_native.py
+          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota --output=fixtures-native tests/bogota/eip8141_frame_transactions/test_rolling_account_native.py

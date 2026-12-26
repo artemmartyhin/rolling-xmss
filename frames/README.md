@@ -272,7 +272,7 @@ To repeat it, after the steps under "Running it on the executable specification"
     cd execution-specs
     git apply ../frames/native/tsxmss-protocol-verifier.patch
     cp ../frames/native/test_rolling_account_native.py tests/bogota/eip8141_frame_transactions/
-    ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota \
+    ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota --output=fixtures-native \
         tests/bogota/eip8141_frame_transactions/test_rolling_account_native.py
 
 The fixture and the test follow the parameter set in force, `l1` or `s160`. The test sends a call, an ETH
