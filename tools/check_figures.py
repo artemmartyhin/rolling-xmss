@@ -14,13 +14,18 @@ Every figure below is produced by a test, not typed:
                  the receipts when the test is filled. They are the figures of RollingAccountFramesOnly;
                  those of RollingAccountFrames, from the tables GAS_FRAME_ENV and FRAME_GAS_FRAME_ENV,
                  are frames:env_<name>
+  native:<set>_<name>  the same two tables of frames/native/test_rolling_account_native.py for the
+                 parameter set `l1` or `s160`, the account on a verifier built into a patched copy of
+                 the specification; <set>_proof is the budget of its proof frame
   bench:<row>:<column>  a table row of bench/README.md; the column is `bytes`, `verify` or `with16`
 
 A claim names a file, a piece of text that picks the line, and the figures that line must carry. If a
 figure moves, the test that measures it fails first (CI runs the tests with the snapshot in check mode);
 once the snapshot is updated this script fails until the documents say the same.
 
-Not covered, because nothing in CI measures them: the `ef 12` row, the frame transaction with `s160` and
+Not covered, because nothing in CI measures them: the `ef 12` row, the frame transaction with `s160`
+(the figures of `native:s160_...` are written in the test and CI does not fill it for that set), the
+execution gas without the calldata floor in frames/README.md and
 the table of signer tries of the main README, the transactions on Sepolia, which are receipts and not measurements of this tree, and the figures
 of other projects in bench/README.md, which need their code.
 """
@@ -117,6 +122,13 @@ CLAIMS = [
     ("frames/README.md", "A direct `execute` of `RollingAccount` costs", ["new:" + EXECUTE]),
     ("frames/README.md", "a user operation through the ERC-4337 EntryPoint costs", ["new:" + OPS]),
     ("frames/README.md", "so the budget is", ["frames:hot_proof"]),
+    ("frames/README.md", "| `l1`, verifier built in",
+     ["native:l1_call", "native:l1_proof", "native:l1_verify", "native:l1_roll"]),
+    ("frames/README.md", "| `l1`, contract verifier, from the table at the top",
+     ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
+    ("frames/README.md", "| `s160`, verifier built in",
+     ["native:s160_call", "native:s160_proof", "native:s160_verify", "native:s160_roll"]),
+    ("README.md", "transaction then costs", ["native:l1_call", "native:s160_call"]),
     ("frames/README.md", "the roll uses", ["frames:roll"]),
     ("bench/README.md", "Verification of a signature of this repository's default set costs", [f"bench:{L1}:verify"]),
     ("bench/README.md", "verifier found, Falcon-512, costs", [f"bench:{FALCON}:verify"]),
@@ -149,6 +161,23 @@ def frames_figures():
     return found
 
 
+def native_figures():
+    """The tables of the test on the built-in verifier, which holds one entry for each parameter set."""
+    found = {}
+    for node in ast.parse(read("frames/native/test_rolling_account_native.py")).body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.targets[0], ast.Name):
+            continue
+        name = node.targets[0].id
+        if name in ("GAS", "FRAME_GAS", "VERIFIER_GAS"):
+            # written as {set: ...}[SET]
+            for parameter_set, figures in ast.literal_eval(node.value.value).items():
+                if name == "VERIFIER_GAS":
+                    found[parameter_set + "_proof"] = 100 + figures  # the warm access of the verifier
+                else:
+                    found.update({f"{parameter_set}_{key}": gas for key, gas in figures.items()})
+    return found
+
+
 def bench_figures():
     found = {}
     for line in read("bench/README.md").splitlines():
@@ -168,6 +197,7 @@ def main():
         "old-s160": snapshot("old-rules", "s160"),
         "new-s160": snapshot("amsterdam", "s160"),
         "frames": frames_figures(),
+        "native": native_figures(),
     }
     bench = bench_figures()
 

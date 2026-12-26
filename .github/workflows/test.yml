@@ -61,8 +61,9 @@ jobs:
           ./signer/target/release/signer fors-vectors test/vectors
           python3 tools/build_yul.py
           forge script script/FramesFixture.s.sol
+          forge script script/NativeFixture.s.sol
           python3 tools/bench_chart.py
-          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/FrameEnv.bin frames/RollingAccountFramesOnly.bin docs/img
+          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/native/fixture.json frames/FrameEnv.bin frames/RollingAccountFramesOnly.bin docs/img
 
       - name: The frames-only account contains no opcode the public mempool of EIP-8141 forbids a sender
         run: python3 tools/frame_opcodes.py
@@ -148,3 +149,11 @@ jobs:
           cp ../frames/test_rolling_account_frames.py tests/bogota/eip8141_frame_transactions/
           uv sync
           ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py
+
+      - name: An experiment, the signature check built into the specification as a protocol verifier
+        run: |
+          forge script script/NativeFixture.s.sol
+          cd execution-specs
+          git apply ../frames/native/tsxmss-protocol-verifier.patch
+          cp ../frames/native/test_rolling_account_native.py tests/bogota/eip8141_frame_transactions/
+          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_native.py

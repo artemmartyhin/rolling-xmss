@@ -1,0 +1,285 @@
+diff --git a/src/ethereum/forks/bogota/vm/gas.py b/src/ethereum/forks/bogota/vm/gas.py
+index d95826a..74ea7b3 100644
+--- a/src/ethereum/forks/bogota/vm/gas.py
++++ b/src/ethereum/forks/bogota/vm/gas.py
+@@ -214,6 +214,22 @@ class GasCosts:
+     [v]: ref:ethereum.forks.bogota.vm.protocol_verifiers.leansphincs.leansphincs_verifier
+     """  # noqa: E501
+ 
++    PROTOCOL_VERIFIER_TSXMSS: Final[ExecutionGas] = ExecutionGas(Uint(4500))
++    """
++    Cost of the [`tsxmss_verifier`][v] protocol verifier on every input:
++    174 Keccak-f permutations. Not part of the EIP, an experiment.
++
++    [v]: ref:ethereum.forks.bogota.vm.protocol_verifiers.tsxmss.tsxmss_verifier
++    """  # noqa: E501
++
++    PROTOCOL_VERIFIER_TSXMSS160: Final[ExecutionGas] = ExecutionGas(Uint(5900))
++    """
++    Cost of the [`tsxmss160_verifier`][v] protocol verifier on every
++    input: 229 Keccak-f permutations. Not part of the EIP, an experiment.
++
++    [v]: ref:ethereum.forks.bogota.vm.protocol_verifiers.tsxmss.tsxmss160_verifier
++    """  # noqa: E501
++
+     KEYED_NONCE_ACCESS: Final[ExecutionGas] = (
+         COLD_STORAGE_ACCESS + STORAGE_WRITE
+     )
+diff --git a/src/ethereum/forks/bogota/vm/protocol_verifiers/__init__.py b/src/ethereum/forks/bogota/vm/protocol_verifiers/__init__.py
+index 99575b5..963207c 100644
+--- a/src/ethereum/forks/bogota/vm/protocol_verifiers/__init__.py
++++ b/src/ethereum/forks/bogota/vm/protocol_verifiers/__init__.py
+@@ -29,6 +29,9 @@ from ...utils.hexadecimal import hex_to_address
+ SECP256K1_VERIFIER_ADDRESS = hex_to_address("0x81a1")
+ P256_VERIFIER_ADDRESS = hex_to_address("0x81a2")
+ LEANSPHINCS_VERIFIER_ADDRESS = hex_to_address("0x81a3")
++# Not part of the EIP: an experiment, see `tsxmss.py`.
++TSXMSS_VERIFIER_ADDRESS = hex_to_address("0x81a6")
++TSXMSS160_VERIFIER_ADDRESS = hex_to_address("0x81a7")
+ 
+ 
+ def address_key(address: Bytes) -> Bytes:
+diff --git a/src/ethereum/forks/bogota/vm/protocol_verifiers/mapping.py b/src/ethereum/forks/bogota/vm/protocol_verifiers/mapping.py
+index ac55edb..d6c4c21 100644
+--- a/src/ethereum/forks/bogota/vm/protocol_verifiers/mapping.py
++++ b/src/ethereum/forks/bogota/vm/protocol_verifiers/mapping.py
+@@ -19,10 +19,13 @@ from . import (
+     LEANSPHINCS_VERIFIER_ADDRESS,
+     P256_VERIFIER_ADDRESS,
+     SECP256K1_VERIFIER_ADDRESS,
++    TSXMSS160_VERIFIER_ADDRESS,
++    TSXMSS_VERIFIER_ADDRESS,
+ )
+ from .leansphincs import leansphincs_verifier
+ from .p256 import p256_verifier
+ from .secp256k1 import secp256k1_verifier
++from .tsxmss import tsxmss160_verifier, tsxmss_verifier
+ 
+ 
+ @final
+@@ -62,4 +65,12 @@ PROTOCOL_VERIFIERS: Dict[Address, ProtocolVerifier] = {
+         gas_cost=GasCosts.PROTOCOL_VERIFIER_LEANSPHINCS,
+         verify=leansphincs_verifier,
+     ),
++    TSXMSS_VERIFIER_ADDRESS: ProtocolVerifier(
++        gas_cost=GasCosts.PROTOCOL_VERIFIER_TSXMSS,
++        verify=tsxmss_verifier,
++    ),
++    TSXMSS160_VERIFIER_ADDRESS: ProtocolVerifier(
++        gas_cost=GasCosts.PROTOCOL_VERIFIER_TSXMSS160,
++        verify=tsxmss160_verifier,
++    ),
+ }
+diff --git a/src/ethereum/forks/bogota/vm/protocol_verifiers/tsxmss.py b/src/ethereum/forks/bogota/vm/protocol_verifiers/tsxmss.py
+new file mode 100644
+index 0000000..af39071
+--- /dev/null
++++ b/src/ethereum/forks/bogota/vm/protocol_verifiers/tsxmss.py
+@@ -0,0 +1,207 @@
++"""
++The `TSXMSS_VERIFIER` and `TSXMSS160_VERIFIER` protocol verifiers, which
++verify a one-time hash-based signature of `msg`.
++
++The scheme is a target-sum Winternitz signature under a Merkle tree of
++four one-time keys, hashed with truncated Keccak-256. It is not part of
++[EIP-8141]: this module is an experiment that adds it next to the
++verifiers the EIP defines, to measure what a transaction that uses it is
++charged. The two verifiers are the same scheme with hash values of 16
++and of 20 bytes.
++
++[EIP-8141]: https://eips.ethereum.org/EIPS/eip-8141
++"""
++
++from dataclasses import dataclass
++from typing import Final, Optional
++
++from ethereum_types.bytes import Bytes
++
++from ethereum.crypto.hash import keccak256
++
++TREE_HEIGHT: Final[int] = 2
++"""
++Height of the tree: one key has four one-time leaves.
++"""
++
++
++@dataclass(frozen=True)
++class Parameters:
++    """
++    Sizes of one parameter set of the scheme.
++    """
++
++    hash_length: int
++    """
++    Bytes of every hash value, and of the public seed.
++    """
++
++    randomizer_length: int
++    """
++    Bytes of the randomizer the signer chooses so that the digits of the
++    message digest sum to `target_sum`.
++    """
++
++    chains: int
++    """
++    Number of hash chains: the message digest is read as this many 4-bit
++    digits.
++    """
++
++    target_sum: int
++    """
++    Sum the digits of a message digest must have. Every valid signature
++    is therefore verified with the same `15 * chains - target_sum` chain
++    steps.
++    """
++
++    @property
++    def signature_length(self) -> int:
++        """
++        Length of a signature:
++        `leaf (4) || randomizer || chain values || authentication path`.
++        """
++        return (
++            4
++            + self.randomizer_length
++            + self.chains * self.hash_length
++            + TREE_HEIGHT * self.hash_length
++        )
++
++
++TSXMSS: Final[Parameters] = Parameters(
++    hash_length=16, randomizer_length=24, chains=32, target_sum=314
++)
++"""
++The parameters of `TSXMSS_VERIFIER`: 572-byte signatures, 166 chain
++steps.
++"""
++
++TSXMSS160: Final[Parameters] = Parameters(
++    hash_length=20, randomizer_length=28, chains=40, target_sum=382
++)
++"""
++The parameters of `TSXMSS160_VERIFIER`, every size of [`TSXMSS`][t]
++scaled from 128 to 160 bits: 872-byte signatures, 218 chain steps.
++
++[t]: ref:ethereum.forks.bogota.vm.protocol_verifiers.tsxmss.TSXMSS
++"""
++
++
++def tweak(seed: Bytes, kind: int, a: int, b: int, c: int) -> Bytes:
++    """
++    Return the 32-byte tweak every hash input starts with: the public
++    seed, the kind of the hash and where in the key it is used, padded
++    with zero bytes.
++    """
++    head = (
++        seed
++        + bytes([kind])
++        + a.to_bytes(4, "big")
++        + b.to_bytes(4, "big")
++        + bytes([c])
++    )
++    return head + bytes(32 - len(head))
++
++
++def root_of(
++    parameters: Parameters, seed: Bytes, msg: Bytes, signature: Bytes
++) -> Optional[Bytes]:
++    """
++    Return the root of the tree under which `signature` is a signature of
++    `msg`, or `None` if the digits of the message digest do not sum to
++    the target, which is decided after one hash.
++
++    The caller compares the root with the one it expects. `signature`
++    must have the length of the parameter set.
++    """
++    n = parameters.hash_length
++    leaf = int.from_bytes(signature[0:4], "big")
++    values = 4 + parameters.randomizer_length
++    randomizer = signature[4:values]
++    path = values + parameters.chains * n
++
++    digest = keccak256(tweak(seed, 3, leaf, 0, 0) + randomizer + msg)
++    # Digit i is bits 4i to 4i + 3 of the digest, from the most
++    # significant bit.
++    digits = [
++        digest[i // 2] >> 4 if i % 2 == 0 else digest[i // 2] & 15
++        for i in range(parameters.chains)
++    ]
++    if sum(digits) != parameters.target_sum:
++        return None
++
++    ends = b""
++    for i in range(parameters.chains):
++        value = signature[values + n * i : values + n * (i + 1)]
++        for step in range(digits[i], 15):
++            value = keccak256(tweak(seed, 0, leaf, i, step) + value)[:n]
++        ends += value
++
++    node = keccak256(tweak(seed, 1, leaf, 0, 0) + ends)[:n]
++    for height in range(1, TREE_HEIGHT + 1):
++        start = path + n * (height - 1)
++        sibling = signature[start : start + n]
++        if (leaf >> (height - 1)) & 1 == 0:
++            pair = node + sibling
++        else:
++            pair = sibling + node
++        node = keccak256(tweak(seed, 2, height, leaf >> height, 0) + pair)[:n]
++    return node
++
++
++def tsxmss_verifier(data: Bytes) -> bool:
++    """
++    Check whether the proof in `data`, the input `key || msg || proof`, is
++    a signature of `msg` under the public key `key`.
++
++    The key is a 16-byte public seed followed by the 16-byte root of a
++    tree of four one-time keys, and the proof is the signature. The
++    verifier keeps no state: that a one-time key signs once is the duty
++    of the signer and of the account, which replaces its key in every
++    transaction.
++    """
++    if len(data) != 64 + TSXMSS.signature_length:
++        return False
++    seed, root = data[0:16], data[16:32]
++    return root_of(TSXMSS, seed, data[32:64], data[64:]) == root
++
++
++def tsxmss160_verifier(data: Bytes) -> bool:
++    """
++    Check whether the proof in `data`, the input `key || msg || proof`, is
++    a signature of `msg` under the public key that `key` names.
++
++    A public key of this parameter set is a 20-byte seed followed by a
++    20-byte root, 40 bytes, and a claim of this devnet holds its key in
++    32. So the key is a hash, and the proof carries the seed in front of
++    the signature:
++
++    ```
++    key   = keccak256(seed || root || TREE_HEIGHT || tree)
++    proof = seed (20 bytes) || signature (872 bytes)
++    ```
++
++    with each of the four hashed values in a 32-byte word, the seed and
++    the root left-aligned, and `tree` the number of the tree the signing
++    leaf belongs to, `leaf >> TREE_HEIGHT`. The root is not sent: it is
++    what the signature opens.
++    """
++    n = TSXMSS160.hash_length
++    if len(data) != 64 + n + TSXMSS160.signature_length:
++        return False
++    key, msg = data[0:32], data[32:64]
++    seed, signature = data[64 : 64 + n], data[64 + n :]
++    root = root_of(TSXMSS160, seed, msg, signature)
++    if root is None:
++        return False
++    tree = int.from_bytes(signature[0:4], "big") >> TREE_HEIGHT
++    name = (
++        seed
++        + bytes(32 - n)
++        + root
++        + bytes(32 - n)
++        + TREE_HEIGHT.to_bytes(32, "big")
++        + tree.to_bytes(32, "big")
++    )
++    return keccak256(name) == key

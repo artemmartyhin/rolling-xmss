@@ -170,6 +170,12 @@ private pool. `RollingAccountFrames`, the Solidity account with the frame path a
 the same transaction, and with `s160` 87,474, of which 36,000 for the proof frame. The `s160` figure was
 measured once, the same way; CI fills the frame tests for `l1` only.
 
+What if the protocol checked the signature itself, as it does for leanSPHINCS? No such verifier exists or
+has been proposed. As an experiment, `frames/native/` adds one to a copy of the specification, and
+the same transaction then costs 57,292 gas with `l1` and 77,772 with `s160`. Both are the price of the
+transaction's bytes alone: the signature check, the validation and the key roll fit under it. See
+[frames/README.md](frames/README.md#if-the-scheme-were-built-in).
+
 ![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)
 
 ### Creating an account
@@ -227,6 +233,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
 | `frames/RollingAccountFramesOnly.yul`, `src/accounts/RollingAccountFrames.sol`, `src/verifiers/`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. A frames-only account in Yul, and the Solidity account with the frame path added. Both run on the executable specification of the Bogota devnet: 70,722 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
+| `frames/native/`, `script/NativeFixture.s.sol` | an experiment on top of that: a patch that builds the signature check into the executable specification as a protocol verifier, and the test that measures the account on it. Not part of EIP-8141 |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
 | `signer/` | Rust signer and reference verifier (`ts.rs`, `fors.rs`), a stateful wallet (`wallet.rs`, the `wallet-*` commands): sealed secret, integrity code, lock, split for a second device, and the generator of the test vectors (`vectors.rs`) |

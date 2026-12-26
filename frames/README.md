@@ -145,6 +145,8 @@ was wrong twice. Both are fixed; they are recorded here because they are the arg
 | `test/unit/RollingAccountFramesOnly.t.sol` | 12 tests of the frames-only account outside a frame transaction: its constructor, the roll functions, and that it derives the claim keys `RollingAccountFrames` derives, in every epoch |
 | `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of the five contracts, built with the test keys |
 | `frames/test_rolling_account_frames.py` | 15 frame transactions, each sent from both builds, and 2 for comparison, for the test framework of `ethereum/execution-specs` |
+| `frames/native/tsxmss-protocol-verifier.patch` | an experiment: the scheme as two protocol verifiers, for the executable specification at commit 4e1f4b2 |
+| `script/NativeFixture.s.sol`, `frames/native/fixture.json`, `frames/native/test_rolling_account_native.py` | the account on those verifiers: 7 transactions for `l1`, 8 for `s160`, and 2 for comparison |
 | `tools/build_yul.py` | rebuilds the two `.bin` files from the Yul sources |
 | `tools/frame_opcodes.py` | checks that the frames-only account contains none of the opcodes the public mempool forbids a sender |
 
@@ -224,7 +226,59 @@ mempool carries is leanSPHINCS, at the price in the table at the top.
 
 If the protocol had a TS-XMSS verifier of its own, `RollingAccountFramesOnly` could use it as it is: a
 constructor argument makes it present the public key itself, seed and root, as the claim key, where
-`TSXMSSProofVerifier` takes a hash that names the tree.
+`TSXMSSProofVerifier` takes a hash that names the tree. The next section measures that.
+
+## If the scheme were built in
+
+EIP-8141 defines no verifier for this scheme, and nobody has proposed one. `frames/native/` measures what
+the account would be charged if there were one. A patch adds the scheme to the executable specification as
+a protocol verifier, next to secp256k1 and leanSPHINCS, and a test sends the same call through it. This is
+an experiment on a patched copy of the specification; nothing in it is part of the EIP.
+
+| One call, key rolled | Whole transaction | Proof frame | Validation | Roll |
+|---|---|---|---|---|
+| `l1`, verifier built in | 57,292 | 4,600 | 2,892 | 10,525 |
+| `l1`, contract verifier, from the table at the top | 70,722 | 29,500 | 3,013 | 10,525 |
+| `s160`, verifier built in | 77,772 | 6,000 | 7,881 | 10,933 |
+| `s160`, contract verifier, measured once | 87,474 | 36,000 | | |
+
+Both built-in figures are the calldata floor of that devnet: 13,900 gas plus 64 for each byte of the
+transaction, 678 bytes with `l1` and 998 with `s160`. Execution alone comes to 45,189 and 57,154 gas
+(measured once, with the floor switched off in the specification). So with a built-in verifier the account
+pays for the length of its signature and for nothing else: the signature check, the validation and the key
+roll all fit under the floor. If only the proof bytes were priced at the 48 gas of the current text and
+nothing else changed, the two floors would be about 48,100 and 63,500, still above execution. That is
+arithmetic, not a run.
+
+**The verifiers.** `TSXMSS_VERIFIER` at `0x81a6` costs 4,500 gas and `TSXMSS160_VERIFIER` at `0x81a7`
+costs 5,900. A verification takes 174 Keccak-f permutations with 16-byte hash values and 229 with 20-byte
+ones, the same number for every valid signature; at 25.5 gas each, the rate at which the EIP prices
+leanSPHINCS, that rounds up to these two costs. They are not benchmarks of a client. The verifiers keep no
+state: that a one-time key signs once is the account's duty, which is why it rolls its key in every
+transaction. The signature is over the transaction's signature hash as it is.
+
+**The keys.** With `l1` the public key, 16 bytes of seed and 16 of root, is the 32-byte key of the claim,
+and the proof is the signature. The account is `RollingAccountFramesOnly` with the constructor argument
+above. With `s160` the public key has 40 bytes and a claim of this devnet holds 32. So that verifier takes
+the key `RollingAccountFrames` already tests for with its contract verifier, the hash of the seed, the
+root, the height and the tree number, and the proof carries the 20-byte seed in front of the signature.
+The account is `RollingAccountFrames` unchanged, which is why its validation costs what it costs through
+`FrameEnv`. The current text of the EIP admits keys of up to 64 bytes; there the public key itself could
+be the key. Not run.
+
+To repeat it, after the steps under "Running it on the executable specification":
+
+    forge script script/NativeFixture.s.sol            # writes frames/native/fixture.json
+    cd execution-specs
+    git apply ../frames/native/tsxmss-protocol-verifier.patch
+    cp ../frames/native/test_rolling_account_native.py tests/bogota/eip8141_frame_transactions/
+    ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota \
+        tests/bogota/eip8141_frame_transactions/test_rolling_account_native.py
+
+The fixture and the test follow the parameter set in force, `l1` or `s160`. The test sends a call, an ETH
+transfer and a call signed by another leaf of the tree, and checks that a damaged signature, a signature
+of another message, a proof frame one gas short and, with `s160`, another seed are all invalid
+transactions. CI runs it for `l1`. The `s160` figures are written in the test and were filled once.
 
 ## What the current text changes
 
