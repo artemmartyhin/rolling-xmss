@@ -8,6 +8,7 @@ Every figure below is produced by a test, not typed:
   new:<name>     gas/amsterdam/l1.json, written by `FOUNDRY_PROFILE=amsterdam forge test`
   old-ef:<name>, new-ef:<name>  the same two for the `ef` parameter set (ef.json), written by the same
                  commands after `python tools/profile.py ef` and the steps the README lists under "Run"
+  old-s160:<name>, new-s160:<name>  the same for the `s160` parameter set (s160.json)
   frames:<name>  the GAS and FRAME_GAS tables and the two proof budgets of
                  frames/test_rolling_account_frames.py, which the executable specification checks against
                  the receipts when the test is filled
@@ -17,8 +18,8 @@ A claim names a file, a piece of text that picks the line, and the figures that 
 figure moves, the test that measures it fails first (CI runs the tests with the snapshot in check mode);
 once the snapshot is updated this script fails until the documents say the same.
 
-Not covered, because nothing in CI measures them: the `ef 12` row and the table of signer tries of the main
-README, the transactions on Sepolia, which are receipts and not measurements of this tree, and the figures
+Not covered, because nothing in CI measures them: the `ef 12` row, the frame transaction with `s160` and
+the table of signer tries of the main README, the transactions on Sepolia, which are receipts and not measurements of this tree, and the figures
 of other projects in bench/README.md, which need their code.
 """
 import ast
@@ -62,6 +63,9 @@ CLAIMS = [
     ("README.md", "| An EIP-8141 frame transaction", ["frames:call", "frames:leansphincs"]),
     ("README.md", "| Verification, next to other hash-based verifiers", [f"bench:{L1}:with16"]),
     ("README.md", "| `l1` (default)", ["old:" + SIG] + both(EXECUTE)),
+    ("README.md", "| With every size at 160 bits", ["old-s160:" + SIG, "new-s160:" + EXECUTE]),
+    ("README.md", "| `s160`: every size", ["old-s160:" + SIG] + both(EXECUTE, "-s160")),
+    ("README.md", "floor, 15,000 + 64 x 1,124", ["new-s160:" + EXECUTE]),
     ("README.md", "| `ef`: every size", ["old-ef:" + SIG] + both(EXECUTE, "-ef")),
     ("README.md", "and it costs", ["new:" + EXECUTE]),
     ("README.md", "`executeBatch` with two calls costs", ["old:" + BATCH]),
@@ -69,6 +73,7 @@ CLAIMS = [
     ("README.md", "| `validateUserOp` with prefund", both(VALIDATE)),
     ("README.md", "| `handleOps` with one user operation, empty inner call", both(OPS)),
     ("README.md", "| `handleOps`, first operation of an account", both(OPS_FIRST)),
+    ("README.md", "| the same steady-state operation with `s160`", both(OPS, "-s160")),
     ("README.md", "| the same steady-state operation with `ef`", both(OPS, "-ef")),
     ("README.md", "from a minimal ECDSA account", both(OPS_ECDSA)),
     ("README.md", "for the signature's proof frame", ["frames:call"]),
@@ -79,6 +84,7 @@ CLAIMS = [
     ("README.md", "a FORS signature is", ["old:" + FORS_SIG, "old:" + RECOVER]),
     ("README.md", "which is its calldata floor", ["new:" + RECOVER]),
     ("README.md", "bytes and the cost", ["old-ef:" + FORS_SIG] + both(RECOVER, "-ef")),
+    ("README.md", "It is the rare operation", ["old-s160:" + FORS_SIG] + both(RECOVER, "-s160")),
     ("README.md", "Verification alone, in a tree of 1,024 keys", [f"bench:{L1}:verify", f"bench:{EF}:verify"]),
     ("README.md", "Falcon-512, verifies in", [f"bench:{FALCON}:verify"]),
     ("docs/ERC-DRAFT.md", "| direct call", ["old:" + SIG] + both(EXECUTE)),
@@ -146,6 +152,8 @@ def main():
         "new": snapshot("amsterdam", "l1"),
         "old-ef": snapshot("old-rules", "ef"),
         "new-ef": snapshot("amsterdam", "ef"),
+        "old-s160": snapshot("old-rules", "s160"),
+        "new-s160": snapshot("amsterdam", "s160"),
         "frames": frames_figures(),
     }
     bench = bench_figures()
@@ -157,7 +165,7 @@ def main():
             return bench[row][column]
         return sources[kind][name]
 
-    if len({frozenset(sources[k]) for k in ("old", "new", "old-ef", "new-ef")}) != 1:
+    if len({frozenset(sources[k]) for k in ("old", "new", "old-ef", "new-ef", "old-s160", "new-s160")}) != 1:
         sys.exit("the snapshots in gas/ do not hold the same set of figures: run the tests for each of them again")
 
     failures = []

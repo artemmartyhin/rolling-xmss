@@ -76,9 +76,13 @@ jobs:
           python3 tools/ref_verify.py
           python3 tools/ref_verify.py fuzz 300 7
 
-  ef:
-    name: The second parameter set, ef
+  sets:
+    name: Parameter set ${{ matrix.set }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [s160, ef]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,7 +96,7 @@ jobs:
 
       - name: Switch the parameter set and rebuild what depends on it
         run: |
-          python3 tools/profile.py ef
+          python3 tools/profile.py ${{ matrix.set }}
           cd signer && cargo build --release && ./target/release/signer selftest && cd ..
           ./signer/target/release/signer ts-vectors test/vectors
           ./signer/target/release/signer fors-vectors test/vectors

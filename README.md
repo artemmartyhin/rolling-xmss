@@ -19,6 +19,7 @@ every transaction is signed by a tiny XMSS tree of its own.
 | Signature | 572 bytes, where Falcon-512 takes 666 and ML-DSA-44 2,420 |
 | A user operation through ERC-4337 | 135,899 gas, where the leanest ECDSA account pays 93,357 |
 | An EIP-8141 frame transaction | 75,998 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
+| With every size at 160 bits, [the level proposed for all of Ethereum](https://ethereum-magicians.org/t/30775) | an 872-byte signature, 86,936 gas for a whole transaction (parameter set `s160`) |
 | Verification, next to other hash-based verifiers | 35,379 gas with the signature bytes; the closest costs 1.7 times as much |
 | Verification, next to the fastest Solidity verifier of Falcon-512 | 10 times cheaper |
 | On chain | [an account on Sepolia](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2) that has run every path: creation, user operations, a direct call, a recovery |
@@ -51,8 +52,10 @@ cryptographer. Do not put funds behind it.**
 
 ## Numbers
 
-There are two parameter sets. `l1`, the default, uses 16-byte hash values, the length SLH-DSA-128 and the other EVM
-verifiers measured below use. `ef` takes every size from the bounds of ePrint 2025/055, the paper that
+There are three parameter sets. `l1`, the default, uses 16-byte hash values, the length SLH-DSA-128 and the other EVM
+verifiers measured below use. `s160` is the same design one level up: every size that is 128 bits in `l1`
+is 160 bits, the level [proposed as Ethereum's long-term one](https://ethereum-magicians.org/t/30775); it costs 300 more bytes per
+signature. `ef` takes every size from the bounds of ePrint 2025/055, the paper that
 proposes this family of signatures for Ethereum's post-quantum consensus; it is the conservative option
 and costs 418 more bytes per signature. The difference between them is which assumption about the hash
 the security argument needs, not a known attack: see [docs/SECURITY.md](docs/SECURITY.md).
@@ -66,6 +69,7 @@ other column is the rules before it.
 | Parameter set | Hash bytes | Signature | Gas | Gas under Amsterdam rules |
 |---|---|---|---|---|
 | `l1` (default): 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,297 | 69,797 |
+| `s160`: every size of `l1` scaled from 128 to 160 bits | 20 | 872 B | 78,715 | 86,936 |
 | `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,529 | 93,080 |
 | `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,352 | 88,984 |
 
@@ -80,13 +84,14 @@ A transaction pays at least 64 gas for every byte of calldata, whatever the byte
 A direct `execute` with `ef` carries 1,220 bytes of calldata and costs 15,000 + 64 x 1,220 =
 93,080 gas, on Sepolia and in the local tests alike. That is the floor: the hash-chain steps and the
 storage write fit under it and cost nothing extra. With `l1` the same call carries 804 bytes, its floor
-is 66,456, and it costs 69,797: just above. Two consequences:
+is 66,456, and it costs 69,797: just above. With `s160` it carries 1,124 bytes and costs exactly its
+floor, 15,000 + 64 x 1,124 = 86,936. Two consequences:
 
 * For a hash-based account the number to minimise is now bytes, not verification gas. A 4,164-byte
   stateless signature costs 266,496 gas in bytes alone, before anything is verified.
 * This is what makes the conservative parameters expensive. Before the floor, longer hash values were
-  nearly free on the EVM, because keccak256 costs the same for any input up to 64 bytes. Now `ef` costs
-  23,000 gas more per direct call than `l1`.
+  nearly free on the EVM, because keccak256 costs the same for any input up to 64 bytes. Now `s160`
+  costs 17,000 gas more per direct call than `l1`, and `ef` 23,000.
 
 The account writes one existing storage slot per transaction and creates no state, so the higher price
 Amsterdam puts on state creation does not reach it.
@@ -120,16 +125,18 @@ view functions and may be a few tens of gas off.
 | `validateUserOp` with prefund, as a transaction from the EntryPoint | 71,803 | 101,272 |
 | `handleOps` with one user operation, empty inner call, steady state | 113,299 | 135,899 |
 | `handleOps`, first operation of an account, inner call writing storage | 192,552 | 554,532 |
+| the same steady-state operation with `s160` | 124,673 | 147,273 |
 | the same steady-state operation with `ef` | 122,629 | 145,229 |
 | for comparison: the same steady-state operation from a minimal ECDSA account | 78,857 | 93,357 |
 
 The post-quantum signature adds about 34,000 gas to a user operation, 44% over the leanest ECDSA account
 that can be written (`test/utils/EcdsaAccount.sol`: one immutable owner, no storage); with `ef` it adds
-44,000, or 55%.
+44,000, or 55%. Here `s160` costs more than `ef`: a user operation is not priced by its calldata floor, so
+the 218 chain steps of 40 chains count, against 185 steps of 35.
 
 ### On Sepolia
 
-On the live Sepolia network every path of the account has run with both parameter sets (2026-12-05; the
+On the live Sepolia network every path of the account has run with `l1` and with `ef` (2026-12-05; the
 contracts have since been tidied without a change in behaviour or in any measured figure):
 creation, user operations, a direct call and a recovery with the stateless key. For `l1` the factory is at
 `0x2ee03f0c85c7ea98ee7f9d71a50e0b13bbd5c4fe` and an account at
@@ -146,6 +153,8 @@ EntryPoint: 75,998 gas for the signature's proof frame, validation, the key roll
 specification the same call costs 21,809 gas from an ECDSA account and 513,009 from an account on
 leanSPHINCS, the post-quantum scheme the EIP builds in. The EIP's public mempool admits only built-in
 verifiers, so today this account's frame transactions need a builder or a private pool.
+With `s160` the same transaction costs 87,474 gas, with 36,000 for the proof frame. That figure was
+measured once, the same way; CI fills the frame tests for `l1` only.
 
 ![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)
 
@@ -167,7 +176,8 @@ A clone pays 3,100 to 4,300 gas per transaction for the delegate call. Its addre
 
 The stateless path: a FORS signature is 3,352 bytes and `recover` costs 156,340 gas as a whole
 transaction (236,440 under Amsterdam rules, which is its calldata floor). With `ef` the signature is
-5,432 bytes and the cost 239,630 (369,560). It is the rare operation: a stuck tree or a lost wallet file.
+5,432 bytes and the cost 239,630 (369,560). With `s160` the recovery key has 20 trees instead of 16:
+5,228 bytes and 231,500 gas (357,272). It is the rare operation: a stuck tree or a lost wallet file.
 
 ### What the signer does
 
@@ -237,12 +247,12 @@ Switching the parameter set:
     forge script script/FramesFixture.s.sol
     forge test
 
-`python tools/profile.py l1` restores the default. `--tries N` sets the signer's expected tries to 2^N.
+`python tools/profile.py l1` restores the default, and `s160` is switched to the same way. `--tries N` sets the signer's expected tries to 2^N.
 
 Every gas figure and signature size on this page that a test measures is written by that test to `gas/`:
 one directory per set of gas rules, one file per parameter set. `forge test` rewrites the file of the
 parameter set in force, so `git diff gas/` after a change shows what it cost. CI runs the tests with the
-snapshot in check mode, for both parameter sets, and `tools/check_figures.py` holds this page and the
+snapshot in check mode, for all three parameter sets, and `tools/check_figures.py` holds this page and the
 other documents to the snapshot.
 
 ## Checks
@@ -285,8 +295,8 @@ are in [audits/](audits/README.md). They predate the frame-transaction account a
   loses nothing beyond what the hypertree argument loses, and that deriving consecutive randomizer
   candidates from one PRF output does not weaken the bound. Under the proof of ePrint 2025/055 as written,
   the default `l1` set gives about 93 classical and 25 quantum bits; it reaches 122 and 58 only under
-  the multi-target assumption that SLH-DSA also relies on. The `ef` set gives 138 and 65 under the
-  proof as written.
+  the multi-target assumption that SLH-DSA also relies on. `s160` gives 124 and 41 under the proof as
+  written, 154 and 74 under that assumption. The `ef` set gives 138 and 65 under the proof as written.
 * The scheme is stateful for everyday use. A raw copy of a wallet file, or an old backup put back, signs
   with the same one-time keys as the original, and so can a bug in the signer; nothing on chain can
   prevent that. Two devices are safe only when the second file was made with `wallet-split`. Losing the

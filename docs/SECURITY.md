@@ -53,6 +53,7 @@ advantage / time ≤ `2^-k`, the way Section 6 of the paper derives its requirem
 | Parameter set | Hash | Randomizer | Message hash | Paper bound, classical / quantum | Without the guessing factor |
 |---|---|---|---|---|---|
 | `l1` | 128 bits | 192 bits | 128 bits | 92.7 / 25.1 | 122.1 / 58.1 |
+| `s160` | 160 bits | 224 bits | 160 bits | 124.4 / 40.8 | 154.1 / 74.1 |
 | `ef` | 208 bits | 192 bits | 140 bits | 137.7 / 65.0 | 137.7 / 65.1 |
 
 The paper's target is 128 / 64. `ef` meets it by construction; that the script reproduces this is a check
@@ -76,12 +77,15 @@ is the cost of breaking one, classically and with Grover. That is the argument b
 this is proved: tight for a single target, and for many targets "a non-tight unconditional bound and a
 tight bound based on a previous conjecture".
 
-So the two parameter sets differ in an assumption, not in a known attack:
+So the parameter sets differ in an assumption, not in a known attack:
 
 * `ef`: security follows from single-target properties of the hash, with all proof losses paid for.
 * `l1`: security at 122 / 58 bits needs multi-target preimage resistance and undetectability for distinct
   tweaks to cost as much as the single-target versions. Under the weaker assumption the same parameters
   only give 93 / 25 bits.
+* `s160`: the argument of `l1` with every size at 160 bits, the level
+  [proposed for all of Ethereum](https://ethereum-magicians.org/t/30775): 154 / 74 bits under the multi-target
+  assumption, 124 / 41 under the weaker one. Its recovery key has 20 trees.
 
 The remaining distance of `l1` from 128 / 64 in the right-hand column is bookkeeping: 128-bit values give
 at most `128 - 1` and `64 - log 12`, and the union over five terms costs `log 5`.
@@ -155,6 +159,8 @@ A forgery needs a message whose `K` indices all fall on leaves revealed by earli
 different messages, with every hash modelled as random:
 
     (1 - (1 - 2^-12)^q)^16 per try:   2^-128 at q = 16,   2^-112 at q = 32,   2^-96 at q = 64
+
+(`s160` takes `K = 20` trees: `2^-160` at `q = 16`, `2^-140` at `q = 32`)
 
 and half of that exponent against Grover. So it is a few-time key with a known budget, not a stateless
 key in the sense of SLH-DSA with its hypertree. It differs from the standard in three ways: it stands
