@@ -59,9 +59,13 @@ jobs:
           python3 tools/profile.py l1
           ./signer/target/release/signer ts-vectors test/vectors
           ./signer/target/release/signer fors-vectors test/vectors
+          python3 tools/build_yul.py
           forge script script/FramesFixture.s.sol
           python3 tools/bench_chart.py
-          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/FrameEnv.bin docs/img
+          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/FrameEnv.bin frames/RollingAccountFramesOnly.bin docs/img
+
+      - name: The frames-only account contains no opcode the public mempool of EIP-8141 forbids a sender
+        run: python3 tools/frame_opcodes.py
 
       - name: Every state-changing function of the account is on the list the symbolic checks cover
         run: python3 tools/check_entry_points.py
@@ -130,7 +134,7 @@ jobs:
         with:
           version: ${{ env.FOUNDRY_VERSION }}
 
-      - name: Build the account, the proof verifiers and FrameEnv for the specification test
+      - name: Build the two accounts, the proof verifiers and FrameEnv for the specification test
         run: forge script script/FramesFixture.s.sol
 
       - uses: astral-sh/setup-uv@v5

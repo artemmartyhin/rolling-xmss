@@ -5,7 +5,8 @@ Automated reports for the contracts under `src/accounts`, `src/factory`, `src/li
 
 **The reports were made on 3 December 2026 at commit `f26c626` and have not been repeated.** The code has
 changed since. `RollingAccountFrames.sol`, `FrameClaims.sol` and the two contracts in `src/verifiers` did
-not exist then and are not covered, and the line numbers in the reports are those of that commit.
+not exist then and are not covered, and the line numbers in the reports are those of that commit. The Yul
+account `frames/RollingAccountFramesOnly.yul` is outside what these tools read.
 
 | Tool | Version | Report | Open findings |
 |---|---|---|---|

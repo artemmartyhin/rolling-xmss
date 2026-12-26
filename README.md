@@ -18,7 +18,7 @@ every transaction is signed by a tiny XMSS tree of its own.
 | A whole transaction, called directly | 69,797 gas under the Amsterdam rules, which are live on Sepolia; 67,297 under the rules before them |
 | Signature | 572 bytes, where Falcon-512 takes 666 and ML-DSA-44 2,420 |
 | A user operation through ERC-4337 | 135,899 gas, where the leanest ECDSA account pays 93,357 |
-| An EIP-8141 frame transaction | 75,998 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
+| An EIP-8141 frame transaction | 70,722 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
 | With every size at 160 bits, [the level proposed for all of Ethereum](https://ethereum-magicians.org/t/30775) | an 872-byte signature, 86,936 gas for a whole transaction (parameter set `s160`) |
 | Verification, next to other hash-based verifiers | 35,379 gas with the signature bytes; the closest costs 1.7 times as much |
 | Verification, next to the fastest Solidity verifier of Falcon-512 | 10 times cheaper |
@@ -149,11 +149,15 @@ Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 As the sender of an EIP-8141 frame transaction (experimental, measured on the executable specification
 of the Bogota devnet, see [frames/README.md](frames/README.md)) the account pays for itself and needs no
-EntryPoint: 75,998 gas for the signature's proof frame, validation, the key roll and one call. On the same
+EntryPoint: 70,722 gas for the signature's proof frame, validation, the key roll and one call. On the same
 specification the same call costs 21,809 gas from an ECDSA account and 513,009 from an account on
-leanSPHINCS, the post-quantum scheme the EIP builds in. The EIP's public mempool admits only built-in
-verifiers, so today this account's frame transactions need a builder or a private pool.
-With `s160` the same transaction costs 87,474 gas, with 36,000 for the proof frame. That figure was
+leanSPHINCS, the post-quantum scheme the EIP builds in.
+
+That account is `RollingAccountFramesOnly`: 868 bytes of Yul that send frame transactions and do nothing
+else. Validation in it makes no call, which is what the EIP's public mempool asks of a sender. The mempool
+also admits only verifiers the protocol builds in, so today these transactions still need a builder or a
+private pool. `RollingAccountFrames`, the Solidity account with the frame path added, pays 75,998 gas for
+the same transaction, and with `s160` 87,474, of which 36,000 for the proof frame. The `s160` figure was
 measured once, the same way; CI fills the frame tests for `l1` only.
 
 ![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)
@@ -212,7 +216,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `src/accounts/RollingAccount.sol` | account with one small tree per transaction, batches and a stateless recovery key |
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
-| `src/accounts/RollingAccountFrames.sol`, `src/verifiers/`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. Runs on the executable specification of the Bogota devnet: 75,998 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
+| `frames/RollingAccountFramesOnly.yul`, `src/accounts/RollingAccountFrames.sol`, `src/verifiers/`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. A frames-only account in Yul, and the Solidity account with the frame path added. Both run on the executable specification of the Bogota devnet: 70,722 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
 | `signer/` | Rust signer and reference verifier (`ts.rs`, `fors.rs`), a stateful wallet (`wallet.rs`, the `wallet-*` commands): sealed secret, integrity code, lock, split for a second device, and the generator of the test vectors (`vectors.rs`) |

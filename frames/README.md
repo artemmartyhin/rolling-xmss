@@ -1,33 +1,57 @@
 # The account as a sender of frame transactions (EIP-8141)
 
-**Status: runs on the executable specification of the Bogota devnet.** Fifteen frame transactions sent by
-this account, signed by the Rust signer, are processed by `ethereum/execution-specs` at commit `4e1f4b2`
-(branch `devnets/bogota/3`, 7 December 2026) with the expected receipts and post-state. Not run on a client
-or a network. The EIP is a draft and has changed between devnet releases; the text of the EIP has moved
-again since this commit, see [What the current text changes](#what-the-current-text-changes).
+**Status: runs on the executable specification of the Bogota devnet.** Fifteen frame transactions, each
+sent from two builds of the account and signed by the Rust signer, are processed by
+`ethereum/execution-specs` at commit `4e1f4b2` (branch `devnets/bogota/3`, 7 December 2026) with the
+expected receipts and post-state. Not run on a client or a network. The EIP is a draft and has changed
+between devnet releases; the text of the EIP has moved again since this commit, see
+[What the current text changes](#what-the-current-text-changes).
+
+The two builds:
+
+| | `RollingAccountFramesOnly` | `RollingAccountFrames` |
+|---|---|---|
+| Source | `frames/RollingAccountFramesOnly.yul` | `src/accounts/RollingAccountFrames.sol` |
+| What it does | sends frame transactions and nothing else | `RollingAccount` with its direct `execute`, batches and recovery, and the frame path added |
+| Frame opcodes | in its own code | behind a helper contract, `FrameEnv`, because Solidity cannot emit them |
+| Calls its `VERIFY` frame makes | none | two, both to `FrameEnv` |
+| Code | 868 bytes | 8,617 bytes |
+| Parameter sets | `l1`, whose sizes are written into the code | any |
+
+The figures on this page are those of `RollingAccountFramesOnly` unless a line names the other.
 
 | Transaction | Whole transaction | Proof frame | VERIFY frame | Roll frame |
 |---|---|---|---|---|
-| proof, validation, roll, one call to a contract | 75,998 gas | 29,500 | 7,881 | 10,933 |
-| proof, validation, roll, an ETH transfer | 81,998 | 29,500 | 7,881 | 10,933 |
-| the same call, paid for by a sponsor | 79,556 | 29,500 | 7,955 | 10,933 |
-| recovery: proof by the stateless key, validation, roll | 236,785 | 53,000 | 5,375 | 14,340 |
+| proof, validation, roll, one call to a contract | 70,722 gas | 29,500 | 3,013 | 10,525 |
+| proof, validation, roll, an ETH transfer | 76,722 | 29,500 | 3,013 | 10,525 |
+| the same call, paid for by a sponsor | 74,274 | 29,500 | 3,081 | 10,525 |
+| recovery: proof by the stateless key, validation, roll | 236,785 | 53,000 | 682 | 13,940 |
+
+The same four from `RollingAccountFrames`. Its `VERIFY` frame pays for two calls to `FrameEnv`; the
+recovery transaction is charged the calldata floor from either build, so its total does not move.
+
+| Transaction | Whole transaction | Proof frame | VERIFY frame | Roll frame |
+|---|---|---|---|---|
+| through `FrameEnv`: one call to a contract | 75,998 gas | 29,500 | 7,881 | 10,933 |
+| through `FrameEnv`: an ETH transfer | 81,998 | 29,500 | 7,881 | 10,933 |
+| through `FrameEnv`: the same call, paid for by a sponsor | 79,556 | 29,500 | 7,955 | 10,933 |
+| through `FrameEnv`: recovery | 236,785 | 53,000 | 5,375 | 14,340 |
 
 Two more transactions run in the same test for comparison, each making the same call to a contract:
 
 | Sender | Signature in the transaction | Whole transaction |
 |---|---|---|
 | an account without code, secp256k1 | 65 bytes | 21,809 gas |
-| **this account** | **572 bytes**, 604 with the seed and root in front | **75,998** |
+| **this account** | **572 bytes**, 604 with the seed and root in front | **70,722** |
 | an account that accepts one leanSPHINCS key, checked by the protocol's own verifier | 7,740 bytes | 513,009 |
 
 ![Gas for one call sent as an EIP-8141 frame transaction](../docs/img/frames.png)
 
 leanSPHINCS is the post-quantum scheme the EIP builds in. Its verification is cheap, 13,200 gas at this
 commit, and the transaction pays for the bytes: the calldata floor of 64 gas per byte binds. This account
-costs a seventh of that, and three and a half times what an ECDSA account costs.
+costs a seventh of that, and a little over three times what an ECDSA account costs.
 
-A direct `execute` of the same account costs 69,797 gas under the rules of the Amsterdam upgrade and needs
+A direct `execute` of `RollingAccount` costs 69,797 gas under the rules of the Amsterdam upgrade and needs
 somebody else to send it, and a user operation through the ERC-4337 EntryPoint costs 135,899. A frame
 transaction is sent and paid for by the account itself.
 
@@ -75,7 +99,7 @@ unless the next frame is a roll that is certain to take effect:
 
 * a `SENDER` frame whose target is the account, calling `roll` with one argument;
 * carrying no value: `roll` takes none, so the frame would revert;
-* with at least 50,000 execution gas, several times the 10,933 the roll uses;
+* with at least 50,000 execution gas, several times the 10,525 the roll uses;
 * not part of an atomic batch, where a later frame failing would undo it;
 * in a transaction without `ASSERT` frames (EIP-7906), one of which failing undoes every frame after the
   approval.
@@ -111,20 +135,25 @@ was wrong twice. Both are fixed; they are recorded here because they are the arg
 
 | File | What |
 |---|---|
-| `src/accounts/RollingAccountFrames.sol` | the account: the two validation functions, the two roll functions |
+| `frames/RollingAccountFramesOnly.yul`, `.bin` | the frames-only account: the two validation functions, the two roll functions, three views, and the frame opcodes in its own code |
+| `src/accounts/RollingAccountFrames.sol` | `RollingAccount` with the same two validation functions and two roll functions added |
 | `src/verifiers/TSXMSSProofVerifier.sol`, `TSFORSProofVerifier.sol` | contract verifiers for proof frames: everyday signatures and the recovery key |
 | `src/libraries/FrameClaims.sol` | the claim keys and the signed digests, shared by the account and the verifiers |
-| `frames/FrameEnv.yul`, `frames/FrameEnv.bin` | the frame opcodes behind an ordinary call, 180 bytes. Solidity cannot emit them, so the account reads the transaction with a static call to this contract and approves with a delegate call to it |
+| `frames/FrameEnv.yul`, `frames/FrameEnv.bin` | the frame opcodes behind an ordinary call, 180 bytes. Solidity cannot emit them, so `RollingAccountFrames` reads the transaction with a static call to this contract and approves with a delegate call to it |
 | `test/utils/MockFrameEnv.sol` | a stand-in for `FrameEnv` in a local EVM, which has no frame opcodes |
-| `test/unit/RollingAccountFrames.t.sol` | 23 tests: the account's decisions against the stand-in, and the two verifiers called directly |
-| `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of the four contracts, built with the test keys |
-| `frames/test_rolling_account_frames.py` | 15 frame transactions of this account and 2 for comparison, for the test framework of `ethereum/execution-specs` |
+| `test/unit/RollingAccountFrames.t.sol` | 23 tests: the decisions of `RollingAccountFrames` against the stand-in, and the two verifiers called directly |
+| `test/unit/RollingAccountFramesOnly.t.sol` | 12 tests of the frames-only account outside a frame transaction: its constructor, the roll functions, and that it derives the claim keys `RollingAccountFrames` derives, in every epoch |
+| `script/FramesFixture.s.sol`, `frames/fixture.json` | the runtime code of the five contracts, built with the test keys |
+| `frames/test_rolling_account_frames.py` | 15 frame transactions, each sent from both builds, and 2 for comparison, for the test framework of `ethereum/execution-specs` |
+| `tools/build_yul.py` | rebuilds the two `.bin` files from the Yul sources |
+| `tools/frame_opcodes.py` | checks that the frames-only account contains none of the opcodes the public mempool forbids a sender |
 
-`FrameEnv.bin` is the output of
+The `.bin` files are the output of
 
-    solc --strict-assembly --optimize --bin frames/FrameEnv.yul
+    solc --strict-assembly --optimize --bin frames/<name>.yul
 
-with solc 0.8.28.
+with solc 0.8.28. `python tools/build_yul.py` writes them, and CI fails if a committed file differs from
+what its source produces.
 
 ## Running it on the executable specification
 
@@ -138,9 +167,9 @@ with solc 0.8.28.
     ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota \
         tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py
 
-The test places `FrameEnv`, the two verifiers and the account in the pre-state, builds each transaction,
-asks the signer for a signature of the digest of its signature hash, and lets the specification process it.
-CI does the same.
+The test places the two verifiers and one build of the account in the pre-state, and `FrameEnv` only for
+the build that calls it. It builds each transaction, asks the signer for a signature of the digest of its
+signature hash, and lets the specification process it. CI does the same.
 
 | Case | Expected |
 |---|---|
@@ -154,33 +183,48 @@ CI does the same.
 
 ## What is tested and what is not
 
-On the executable specification: everything in the table above, which exercises every frame opcode
-`FrameEnv` uses, the proof frames with both verifiers in the pure context, the approval, and each of the
-account's rules about the roll frame.
+On the executable specification: everything in the table above, from both builds, which exercises every
+frame opcode they use, the proof frames with both verifiers in the pure context, the approval, and each of
+the account's rules about the roll frame.
 
-In a local EVM with a stand-in for `FrameEnv` (`test/unit/RollingAccountFrames.t.sol`): the same decisions
-and a few more, and the verifiers against wrong keys, wrong messages and malformed proofs.
+In a local EVM: `RollingAccountFrames` with a stand-in for `FrameEnv`
+(`test/unit/RollingAccountFrames.t.sol`), the same decisions and a few more, and the verifiers against
+wrong keys, wrong messages and malformed proofs. Of the frames-only account a local EVM can run only what
+does not touch a frame opcode (`test/unit/RollingAccountFramesOnly.t.sol`); what its `VERIFY` frame decides
+is tested on the specification alone.
 
 Not tested:
 
 * **No client and no network.** The specification is the reference the clients are tested against, but it
   is not one of them.
-* **The symbolic checks** of `docs/FORMAL.md` do not cover this contract.
+* **The symbolic checks** of `docs/FORMAL.md` do not cover either build.
+* **The frames-only account with a verifier that takes the public key** (see the next section): there is no
+  such verifier to send a transaction to, so only the key it would present is tested.
 
 ## What the public mempool admits
 
-The EIP's public mempool rules are narrower than its consensus rules, and under the current text this
-account does not pass them:
+The EIP's public mempool rules are narrower than its consensus rules. Two of them decide for this account
+(text of the EIP on 25 December 2026):
 
-* proof frames must target a verifier the protocol builds in. A contract verifier, however small, is valid
-  in a block and is not propagated;
-* the sender's `VERIFY` frame may call nothing but precompiles. This account calls `FrameEnv`, because
-  Solidity cannot emit the frame opcodes. An account written in Yul would not need the call; the first rule
-  would still exclude it.
+* **The sender's `VERIFY` frame** may make no call except a `STATICCALL` to a precompile, and may not read
+  the storage, balance or code of another account, block data, or `GAS`. `RollingAccountFrames` does not
+  pass: it calls `FrameEnv`. `RollingAccountFramesOnly` does: its code contains none of those opcodes, which
+  `tools/frame_opcodes.py` checks in CI on the code as built. This is a check against the text of the rule;
+  the specification has no mempool to send the transaction through.
+* **Proof frames** must target a verifier the protocol builds in. A contract verifier, however small, is
+  valid in a block and is not propagated. No account code can change that: the rule is about the verifier.
+
+The everyday transaction of the test also has the shape the mempool asks for: proof, then one `VERIFY`
+frame that approves execution and payment, with 59,500 gas of limits in that prefix against the 100,000
+allowed. The sponsored one does not, a second `VERIFY` frame is not admitted.
 
 So today a transaction of this account reaches a block through a builder or a private pool, not through
-public gossip. The only post-quantum signature the public mempool carries is leanSPHINCS, at the price in
-the table at the top.
+public gossip, and the second rule is the only thing in the way. The only post-quantum signature the public
+mempool carries is leanSPHINCS, at the price in the table at the top.
+
+If the protocol had a TS-XMSS verifier of its own, `RollingAccountFramesOnly` could use it as it is: a
+constructor argument makes it present the public key itself, seed and root, as the claim key, where
+`TSXMSSProofVerifier` takes a hash that names the tree.
 
 ## What the current text changes
 
@@ -192,7 +236,7 @@ The text of the EIP on 23 December 2026 differs from the executable specificatio
 * the intrinsic cost is 9,000 instead of 12,000, and the floor counts the whole encoded frame;
 * leanSPHINCS signatures are 6,772 bytes, verified for 23,500 gas, with a floor of 48 gas per proof byte.
   By the formulas of the text that brings the leanSPHINCS transaction above to about 345,000 gas and this
-  account's to about 73,000. Estimates, not measurements.
+  account's to about 68,000. Estimates, not measurements.
 
 ## Open questions this raises for the EIP
 

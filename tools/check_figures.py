@@ -11,7 +11,9 @@ Every figure below is produced by a test, not typed:
   old-s160:<name>, new-s160:<name>  the same for the `s160` parameter set (s160.json)
   frames:<name>  the GAS and FRAME_GAS tables and the two proof budgets of
                  frames/test_rolling_account_frames.py, which the executable specification checks against
-                 the receipts when the test is filled
+                 the receipts when the test is filled. They are the figures of RollingAccountFramesOnly;
+                 those of RollingAccountFrames, from the tables GAS_FRAME_ENV and FRAME_GAS_FRAME_ENV,
+                 are frames:env_<name>
   bench:<row>:<column>  a table row of bench/README.md; the column is `bytes`, `verify` or `with16`
 
 A claim names a file, a piece of text that picks the line, and the figures that line must carry. If a
@@ -78,6 +80,7 @@ CLAIMS = [
     ("README.md", "from a minimal ECDSA account", both(OPS_ECDSA)),
     ("README.md", "for the signature's proof frame", ["frames:call"]),
     ("README.md", "from an ECDSA account and", ["frames:secp256k1", "frames:leansphincs"]),
+    ("README.md", "the Solidity account with the frame path added, pays", ["frames:env_call"]),
     ("README.md", "| Create an account through the factory", both(CREATE)),
     ("README.md", "| `execute` through a clone", both(CLONE) + both(EXECUTE)),
     ("README.md", "| `handleOps` through a clone", both(OPS_CLONE)),
@@ -100,10 +103,18 @@ CLAIMS = [
      ["frames:sponsored", "frames:hot_proof", "frames:verify_sponsored", "frames:roll"]),
     ("frames/README.md", "| recovery: proof by the stateless key",
      ["frames:recovery", "frames:recovery_proof", "frames:verify_recovery", "frames:roll_recovery"]),
+    ("frames/README.md", "| through `FrameEnv`: one call to a contract",
+     ["frames:env_call", "frames:hot_proof", "frames:env_verify", "frames:env_roll"]),
+    ("frames/README.md", "| through `FrameEnv`: an ETH transfer",
+     ["frames:env_transfer", "frames:hot_proof", "frames:env_verify", "frames:env_roll"]),
+    ("frames/README.md", "| through `FrameEnv`: the same call, paid for by a sponsor",
+     ["frames:env_sponsored", "frames:hot_proof", "frames:env_verify_sponsored", "frames:env_roll"]),
+    ("frames/README.md", "| through `FrameEnv`: recovery",
+     ["frames:env_recovery", "frames:recovery_proof", "frames:env_verify_recovery", "frames:env_roll_recovery"]),
     ("frames/README.md", "| an account without code, secp256k1", ["frames:secp256k1"]),
     ("frames/README.md", "| **this account**", ["old:" + SIG, "old:" + OP_SIG, "frames:call"]),
     ("frames/README.md", "| an account that accepts one leanSPHINCS key", ["frames:leansphincs"]),
-    ("frames/README.md", "A direct `execute` of the same account costs", ["new:" + EXECUTE]),
+    ("frames/README.md", "A direct `execute` of `RollingAccount` costs", ["new:" + EXECUTE]),
     ("frames/README.md", "a user operation through the ERC-4337 EntryPoint costs", ["new:" + OPS]),
     ("frames/README.md", "so the budget is", ["frames:hot_proof"]),
     ("frames/README.md", "the roll uses", ["frames:roll"]),
@@ -129,6 +140,8 @@ def frames_figures():
         name = node.targets[0].id
         if name in ("GAS", "FRAME_GAS"):
             found.update(ast.literal_eval(node.value))
+        elif name in ("GAS_FRAME_ENV", "FRAME_GAS_FRAME_ENV"):
+            found.update({"env_" + key: gas for key, gas in ast.literal_eval(node.value).items()})
         elif name == "HOT_PROOF_GAS":
             found["hot_proof"] = ast.literal_eval(node.value)
         elif name == "RECOVERY_PROOF_GAS":

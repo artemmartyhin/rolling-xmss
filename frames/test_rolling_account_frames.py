@@ -1,6 +1,14 @@
 """
-RollingAccountFrames as the sender of EIP-8141 frame transactions, run on the
-executable specification of the Bogota devnet.
+The rolling one-time-key account as the sender of EIP-8141 frame
+transactions, run on the executable specification of the Bogota devnet.
+
+Every transaction of the account is sent twice, from two builds of it:
+
+    frames_only   RollingAccountFramesOnly (frames/RollingAccountFramesOnly.yul),
+                  which uses the frame opcodes directly and does nothing else
+    frame_env     RollingAccountFrames (src/accounts/RollingAccountFrames.sol),
+                  the account with all its other paths, which reaches the
+                  frame opcodes through the helper contract FrameEnv
 
 This file belongs to the rolling-xmss repository. It is copied into
 `tests/bogota/eip8141_frame_transactions/` of ethereum/execution-specs
@@ -16,7 +24,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Callable, List
+from typing import Callable, Dict, List, NamedTuple
 
 import pytest
 from execution_testing import (
@@ -42,8 +50,8 @@ REFERENCE_SPEC_VERSION = ref_spec_8141.version
 
 pytestmark = [
     pytest.mark.valid_from("Bogota"),
-    # the account's code holds the addresses of FrameEnv and of the
-    # verifiers, so all of them sit at fixed addresses
+    # the account's code holds the addresses of the verifiers and, in one
+    # build, of FrameEnv, so all of them sit at fixed addresses
     pytest.mark.pre_alloc_mutable,
 ]
 
@@ -121,18 +129,31 @@ def hot_key(tree: int) -> bytes:
     )
 
 
-def deploy(pre: Alloc) -> Address:
+class Build(NamedTuple):
+    """One of the two builds of the account, and what it is charged."""
+
+    code: str
+    """Field of the fixture that holds its runtime code."""
+    frame_env: bool
+    """Whether it calls FrameEnv, which then has to be in the state."""
+    gas: Dict[str, int]
+    frame_gas: Dict[str, int]
+
+
+def deploy(pre: Alloc, build: Build) -> Address:
     """
-    Put FrameEnv, the two proof verifiers and a funded account, at
-    transaction number 0, in the state.
+    Put the two proof verifiers and a funded account, at transaction
+    number 0, in the state, and FrameEnv if this build of the account
+    calls it.
     """
-    pre.deploy_contract(code=FIXTURE["frameEnvCode"], address=FRAME_ENV)
+    if build.frame_env:
+        pre.deploy_contract(code=FIXTURE["frameEnvCode"], address=FRAME_ENV)
     pre.deploy_contract(code=FIXTURE["hotVerifierCode"], address=HOT_VERIFIER)
     pre.deploy_contract(
         code=FIXTURE["recoveryVerifierCode"], address=RECOVERY_VERIFIER
     )
     return pre.deploy_contract(
-        code=FIXTURE["accountCode"],
+        code=FIXTURE[build.code],
         storage={0: FIXTURE["accountSlot0"]},
         balance=10**18,
         address=ACCOUNT,
@@ -230,22 +251,50 @@ def everyday(
 
 # What the specification charges, in gas. The receipts are checked against these numbers when the tests
 # are filled, and tools/check_figures.py holds the documents to them, so a figure cannot move unnoticed.
+#
+# RollingAccountFramesOnly, and the two transactions it is compared with:
 GAS = {
-    "call": 75_998,
-    "transfer": 81_998,
-    "sponsored": 79_556,
-    "failed_call": 76_002,
+    "call": 70_722,
+    "transfer": 76_722,
+    "sponsored": 74_274,
+    "failed_call": 70_726,
     "recovery": 236_785,
     "secp256k1": 21_809,
     "leansphincs": 513_009,
 }
 FRAME_GAS = {
+    "verify": 3_013,
+    "verify_sponsored": 3_081,
+    "roll": 10_525,
+    "verify_recovery": 682,
+    "roll_recovery": 13_940,
+}
+# RollingAccountFrames, whose VERIFY frame calls FrameEnv twice:
+GAS_FRAME_ENV = {
+    "call": 75_998,
+    "transfer": 81_998,
+    "sponsored": 79_556,
+    "failed_call": 76_002,
+    "recovery": 236_785,
+}
+FRAME_GAS_FRAME_ENV = {
     "verify": 7_881,
     "verify_sponsored": 7_955,
     "roll": 10_933,
     "verify_recovery": 5_375,
     "roll_recovery": 14_340,
 }
+
+BUILDS = {
+    "frames_only": Build("framesOnlyCode", False, GAS, FRAME_GAS),
+    "frame_env": Build("accountCode", True, GAS_FRAME_ENV, FRAME_GAS_FRAME_ENV),
+}
+
+
+@pytest.fixture(params=list(BUILDS))
+def build(request: pytest.FixtureRequest) -> Build:
+    """The build of the account a test sends its transaction from."""
+    return BUILDS[request.param]
 
 
 def receipts(
@@ -269,7 +318,9 @@ def receipts(
     )
 
 
-EVERYDAY_FRAMES = [HOT_PROOF_GAS, FRAME_GAS["verify"], FRAME_GAS["roll"], None]
+def everyday_frames(build: Build) -> List[int | None]:
+    """Gas of the frames of an everyday transaction with one call."""
+    return [HOT_PROOF_GAS, build.frame_gas["verify"], build.frame_gas["roll"], None]
 
 
 def rolled(next_root: bytes, number: int) -> int:
@@ -281,14 +332,16 @@ OK = Spec.STATUS_SUCCESS
 FAILED = Spec.STATUS_FAILURE
 
 
-def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
+def test_transfer(
+    state_test: StateTestFiller, pre: Alloc, build: Build
+) -> None:
     """
     An everyday transaction: the proof frame checks a hash-based signature,
     the VERIFY frame tests for its claim and approves, the next frame
     installs the next key, and a fourth frame sends ETH with the account
     as the caller.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
     recipient = pre.fund_eoa(amount=1)
     value = 10**17
 
@@ -296,7 +349,7 @@ def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
         account,
         [Frame(mode=Spec.MODE_SENDER, target=recipient, value=value)],
         expected_receipt=receipts(
-            OK, OK, OK, OK, gas=GAS["transfer"], frame_gas=EVERYDAY_FRAMES
+            OK, OK, OK, OK, gas=build.gas["transfer"], frame_gas=everyday_frames(build)
         ),
     )
 
@@ -310,20 +363,22 @@ def test_transfer(state_test: StateTestFiller, pre: Alloc) -> None:
     )
 
 
-def test_call(state_test: StateTestFiller, pre: Alloc) -> None:
+def test_call(
+    state_test: StateTestFiller, pre: Alloc, build: Build
+) -> None:
     """
     The smallest useful transaction: the proof, validation, the roll, and
     one call to a contract that does nothing. Its gas is the cost of the
     account.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
     target = pre.deploy_contract(code="0x00")
 
     tx = everyday(
         account,
         [Frame(mode=Spec.MODE_SENDER, target=target)],
         expected_receipt=receipts(
-            OK, OK, OK, OK, gas=GAS["call"], frame_gas=EVERYDAY_FRAMES
+            OK, OK, OK, OK, gas=build.gas["call"], frame_gas=everyday_frames(build)
         ),
     )
 
@@ -334,19 +389,21 @@ def test_call(state_test: StateTestFiller, pre: Alloc) -> None:
     )
 
 
-def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> None:
+def test_failed_call_still_rolls(
+    state_test: StateTestFiller, pre: Alloc, build: Build
+) -> None:
     """
     The call after the roll fails. The transaction stays valid and the
     key has rolled: the signature is public, so it must not stay usable.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
     reverter = pre.deploy_contract(code="0x5f5ffd")  # PUSH0 PUSH0 REVERT
 
     tx = everyday(
         account,
         [Frame(mode=Spec.MODE_SENDER, target=reverter)],
         expected_receipt=receipts(
-            OK, OK, OK, FAILED, gas=GAS["failed_call"], frame_gas=EVERYDAY_FRAMES
+            OK, OK, OK, FAILED, gas=build.gas["failed_call"], frame_gas=everyday_frames(build)
         ),
     )
 
@@ -357,13 +414,15 @@ def test_failed_call_still_rolls(state_test: StateTestFiller, pre: Alloc) -> Non
     )
 
 
-def test_sponsored(state_test: StateTestFiller, pre: Alloc) -> None:
+def test_sponsored(
+    state_test: StateTestFiller, pre: Alloc, build: Build
+) -> None:
     """
     Somebody else pays. The account approves execution only, the sponsor's
     VERIFY frame approves payment, and the roll is the first frame after
     both: the account looks past VERIFY frames for it.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
     sponsor = pre.deploy_contract(
         code=Op.APPROVE(0, 0, Spec.APPROVE_PAYMENT), balance=10**18
     )
@@ -393,12 +452,12 @@ def test_sponsored(state_test: StateTestFiller, pre: Alloc) -> None:
             OK,
             OK,
             payer=sponsor,
-            gas=GAS["sponsored"],
+            gas=build.gas["sponsored"],
             frame_gas=[
                 HOT_PROOF_GAS,
-                FRAME_GAS["verify_sponsored"],
+                build.frame_gas["verify_sponsored"],
                 None,
-                FRAME_GAS["roll"],
+                build.frame_gas["roll"],
                 None,
             ],
         ),
@@ -430,7 +489,9 @@ def test_sponsored(state_test: StateTestFiller, pre: Alloc) -> None:
         "assert_frame",
     ],
 )
-def test_invalid(state_test: StateTestFiller, pre: Alloc, case: str) -> None:
+def test_invalid(
+    state_test: StateTestFiller, pre: Alloc, build: Build, case: str
+) -> None:
     """
     Transactions the account must refuse to approve, which makes them
     invalid: nothing is charged and the key stays.
@@ -438,7 +499,7 @@ def test_invalid(state_test: StateTestFiller, pre: Alloc, case: str) -> None:
     Every `roll_*` case and `assert_frame` is a transaction whose
     signature is good and whose roll would not be certain to take effect.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
     recipient = pre.fund_eoa(amount=1)
     other = pre.deploy_contract(code="0x00")
     accept_all = pre.deploy_contract(code="0x00")
@@ -545,12 +606,14 @@ def recovery(account: Address, extra: List[Frame], **tx_fields) -> Transaction:
     return build(public + sign(digest))
 
 
-def test_recovery(state_test: StateTestFiller, pre: Alloc) -> None:
+def test_recovery(
+    state_test: StateTestFiller, pre: Alloc, build: Build
+) -> None:
     """
     Recovery by frame transaction: the stateless key signs, and the
     only frame after validation installs the new key.
     """
-    account = deploy(pre)
+    account = deploy(pre, build)
 
     tx = recovery(
         account,
@@ -559,11 +622,11 @@ def test_recovery(state_test: StateTestFiller, pre: Alloc) -> None:
             OK,
             OK,
             OK,
-            gas=GAS["recovery"],
+            gas=build.gas["recovery"],
             frame_gas=[
                 RECOVERY_PROOF_GAS,
-                FRAME_GAS["verify_recovery"],
-                FRAME_GAS["roll_recovery"],
+                build.frame_gas["verify_recovery"],
+                build.frame_gas["roll_recovery"],
             ],
         ),
     )
@@ -577,10 +640,10 @@ def test_recovery(state_test: StateTestFiller, pre: Alloc) -> None:
 
 @pytest.mark.exception_test
 def test_recovery_key_cannot_make_calls(
-    state_test: StateTestFiller, pre: Alloc
+    state_test: StateTestFiller, pre: Alloc, build: Build
 ) -> None:
     """A recovery transaction with a frame after its roll is invalid."""
-    account = deploy(pre)
+    account = deploy(pre, build)
     recipient = pre.fund_eoa(amount=1)
 
     tx = recovery(

@@ -4,13 +4,16 @@ pragma solidity ^0.8.28;
 import {RollingAccountFrames} from "src/accounts/RollingAccountFrames.sol";
 import {FrameClaims} from "src/libraries/FrameClaims.sol";
 import {TSFORSProofVerifier} from "src/verifiers/TSFORSProofVerifier.sol";
+import {TS_LOG_LIFETIME, TS_N, TS_SEED_LEN} from "src/libraries/TSParams.sol";
 import {TSXMSSProofVerifier} from "src/verifiers/TSXMSSProofVerifier.sol";
+import {FramesOnly, IRollingAccountFramesOnly} from "test/utils/FramesOnly.sol";
 import {SignerTest} from "test/utils/SignerTest.sol";
 
 /// @title FramesFixture
-/// @notice Writes frames/fixture.json: the runtime code of FrameEnv, of the two proof verifiers and of a
-///         RollingAccountFrames built with the test keys, for the test that runs them on the executable
-///         specification of EIP-8141 (frames/test_rolling_account_frames.py).
+/// @notice Writes frames/fixture.json: the runtime code of FrameEnv, of the two proof verifiers, and of a
+///         RollingAccountFrames and a RollingAccountFramesOnly built with the same test keys, for the test
+///         that runs them on the executable specification of EIP-8141
+///         (frames/test_rolling_account_frames.py).
 /// @dev forge script script/FramesFixture.s.sol
 contract FramesFixture is SignerTest {
     /// Where the specification test places the three contracts. The account's code holds these addresses.
@@ -34,6 +37,17 @@ contract FramesFixture is SignerTest {
         RollingAccountFrames acct =
             new RollingAccountFrames(PS, _tsRoot(HEIGHT, 0), HEIGHT, recoveryKey, ENV, HOT, COLD);
 
+        // The Yul account has the sizes of the parameter set l1 written into it; with another set the
+        // fixture carries no code for it.
+        bytes memory framesOnly;
+        if (TS_N == 16 && TS_SEED_LEN == 16 && TS_LOG_LIFETIME == 20) {
+            IRollingAccountFramesOnly only =
+                FramesOnly.deploy(vm, _tsRoot(HEIGHT, 0), PS, HOT, false, COLD, acct.recoveryClaimKey());
+            require(only.hotClaimKey() == acct.hotClaimKey(), "the two accounts derive different claim keys");
+            require(vm.load(address(only), 0) == vm.load(address(acct), 0), "the two accounts start differently");
+            framesOnly = address(only).code;
+        }
+
         string memory j = "fixture";
         vm.serializeAddress(j, "frameEnv", ENV);
         vm.serializeBytes(j, "frameEnvCode", ENV.code);
@@ -42,6 +56,7 @@ contract FramesFixture is SignerTest {
         vm.serializeAddress(j, "recoveryVerifier", COLD);
         vm.serializeBytes(j, "recoveryVerifierCode", COLD.code);
         vm.serializeBytes(j, "accountCode", address(acct).code);
+        vm.serializeBytes(j, "framesOnlyCode", framesOnly);
         vm.serializeBytes32(j, "accountSlot0", vm.load(address(acct), bytes32(0)));
         vm.serializeBytes32(j, "skSeed", SK);
         vm.serializeBytes32(j, "skSeedRecovery", SK_COLD);
