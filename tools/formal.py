@@ -30,9 +30,19 @@ MUTANTS = [
     (ACCOUNT, "if (!TSFORS.verify(seed, recKey, recoverDigest(newRoot), sig)) revert BadSignature();",
      "TSFORS.verify(seed, recKey, recoverDigest(newRoot), sig);",
      "recovery without a valid signature"),
-    (ACCOUNT, "_rootAndNonce = (uint256(newRoot) & ~NONCE_MASK) | (uint256(nonce) + 1);\n        emit Recovered",
-     "_rootAndNonce = (uint256(newRoot) & ~NONCE_MASK) | uint256(nonce);\n        emit Recovered",
+    (ACCOUNT, "_rootAndNonce = (uint256(root) & ~NONCE_MASK) | (uint256(nonce) + 1);",
+     "_rootAndNonce = (uint256(root) & ~NONCE_MASK) | uint256(nonce);",
      "a recovery signature can be replayed"),
+    (ACCOUNT, "_roll(digest(to, value, data, nextRoot), nextRoot, sig);\n"
+              "        if (gasleft() < uint256(nextRoot) & GAS_FLOOR_MASK) revert InsufficientGas();",
+     "_roll(digest(to, value, data, nextRoot), nextRoot, sig);\n"
+     "        if (gasleft() < uint256(nextRoot) & NONCE_MASK) revert InsufficientGas();",
+     "a call is refused for bits of the next key instead of its gas floor"),
+    (ACCOUNT, "_roll(batchDigest(calls, nextRoot), nextRoot, sig);\n"
+              "        if (gasleft() < uint256(nextRoot) & GAS_FLOOR_MASK) revert InsufficientGas();",
+     "_roll(batchDigest(calls, nextRoot), nextRoot, sig);\n"
+     "        if (gasleft() < uint256(nextRoot) & NONCE_MASK) revert InsufficientGas();",
+     "a batch is refused for bits of the next key instead of its gas floor"),
     (ACCOUNT, "to, value, keccak256(data), nextRoot\n", "to, value, keccak256(data), bytes32(0)\n",
      "the next key is not covered by the signature"),
     (ACCOUNT, "address(this), _rootAndNonce & NONCE_MASK, to, value,", "address(this), uint256(0), to, value,",

@@ -15,4 +15,14 @@ contract Target {
     function boom() external pure {
         revert("boom");
     }
+
+    /// @dev A call that needs a lot of gas whatever the gas rules: `rounds` hashes, about 200 gas each,
+    ///      and no new state.
+    function work(uint256 rounds) external {
+        bytes32 h;
+        for (uint256 i = 0; i < rounds; i++) {
+            h = keccak256(abi.encode(h, i));
+        }
+        last = uint256(h) | 1;
+    }
 }

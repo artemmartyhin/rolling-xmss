@@ -275,6 +275,79 @@ contract RollingAccountTest is SignerTest {
         acct.execute(address(target), 0, data, next, sig);
     }
 
+    /// Whoever relays chooses the gas of the transaction, and a call gets at most 63/64 of what is left.
+    /// Without the signed floor this relay would pass the signature check, starve the call and spend the
+    /// key on it. With the floor it reverts as a whole, and the same signature lands later.
+    function test_relayer_cannot_starve_the_call() public {
+        bytes memory data = abi.encodeCall(Target.work, (4000)); // needs about 900,000 gas
+        bytes32 next = _root(1) | bytes32(uint256(1_000_000));
+        bytes memory sig = _sign(0, acct.digest(address(target), 0, data, next));
+        bytes memory relay = abi.encodeCall(RollingAccount.execute, (address(target), 0, data, next, sig));
+
+        (bool landed, bytes memory why) = address(acct).call{gas: 600_000}(relay);
+        assertFalse(landed);
+        assertEq(bytes4(why), RollingAccount.InsufficientGas.selector);
+        (, uint64 nonce) = acct.keyState();
+        assertEq(nonce, 0);
+        assertEq(target.last(), 0);
+
+        (landed, why) = address(acct).call{gas: 3_000_000}(relay);
+        assertTrue(landed);
+        (bool success,) = abi.decode(why, (bool, bytes));
+        assertTrue(success);
+        assertTrue(target.last() != 0);
+        bytes32 root;
+        (root, nonce) = acct.keyState();
+        assertEq(nonce, 1);
+        assertEq(root, _root(1)); // the floor shares a word with the next root and is not stored with it
+    }
+
+    /// The same relay of a call signed without a floor: the key is spent and the call never ran. This is
+    /// what the floor is for, and what an owner accepts by signing zero.
+    function test_without_a_floor_a_relayer_can_starve_the_call() public {
+        bytes memory data = abi.encodeCall(Target.work, (4000));
+        bytes32 next = _root(1);
+        bytes memory sig = _sign(0, acct.digest(address(target), 0, data, next));
+        (bool landed, bytes memory out) = address(acct).call{gas: 600_000}(
+            abi.encodeCall(RollingAccount.execute, (address(target), 0, data, next, sig))
+        );
+        assertTrue(landed);
+        (bool success,) = abi.decode(out, (bool, bytes));
+        assertFalse(success);
+        (, uint64 nonce) = acct.keyState();
+        assertEq(nonce, 1);
+        assertEq(target.last(), 0);
+    }
+
+    /// The floor is under the signature: a relayer cannot lower it.
+    function test_gas_floor_is_signed() public {
+        bytes memory data = abi.encodeCall(Target.work, (4000));
+        bytes32 next = _root(1) | bytes32(uint256(1_000_000));
+        bytes memory sig = _sign(0, acct.digest(address(target), 0, data, next));
+        vm.expectRevert(RollingAccount.BadSignature.selector);
+        acct.execute(address(target), 0, data, _root(1), sig);
+    }
+
+    function test_relayer_cannot_starve_a_batch() public {
+        RollingAccount.Call[] memory c = new RollingAccount.Call[](2);
+        c[0] = RollingAccount.Call(address(target), 0, abi.encodeCall(Target.work, (2000)));
+        c[1] = RollingAccount.Call(address(target), 0, abi.encodeCall(Target.work, (4000)));
+        bytes32 next = _root(1) | bytes32(uint256(1_500_000));
+        bytes memory sig = _sign(0, acct.batchDigest(c, next));
+        bytes memory relay = abi.encodeCall(RollingAccount.executeBatch, (c, next, sig));
+
+        (bool landed, bytes memory why) = address(acct).call{gas: 700_000}(relay);
+        assertFalse(landed);
+        assertEq(bytes4(why), RollingAccount.InsufficientGas.selector);
+        (, uint64 nonce) = acct.keyState();
+        assertEq(nonce, 0);
+
+        (landed, why) = address(acct).call{gas: 4_000_000}(relay);
+        assertTrue(landed);
+        assertTrue(abi.decode(why, (bool)));
+        assertTrue(target.last() != 0);
+    }
+
     function test_receives_eth() public {
         uint256 before = address(acct).balance;
         (bool ok,) = address(acct).call{value: 1 wei}("");
@@ -285,7 +358,7 @@ contract RollingAccountTest is SignerTest {
     /// Whole-transaction gas (21000 base and calldata included), empty inner call to a fresh address.
     function test_gas_full_transaction() public {
         address to = address(0xBEEF);
-        bytes32 next = _root(1);
+        bytes32 next = _root(1) | bytes32(FLOOR);
         bytes memory sig = _sign(0, acct.digest(to, 0, "", next));
         bytes memory cd = abi.encodeCall(RollingAccount.execute, (to, 0, "", next, sig));
         (bool ok,) = address(acct).call(cd);
@@ -300,7 +373,7 @@ contract RollingAccountTest is SignerTest {
         RollingAccount.Call[] memory c = new RollingAccount.Call[](2);
         c[0] = RollingAccount.Call(to, 0, "");
         c[1] = RollingAccount.Call(address(0xCAFE), 0, "");
-        bytes32 r2 = _root(2);
+        bytes32 r2 = _root(2) | bytes32(FLOOR);
         sig = _sign(uint32(1 << H), acct.batchDigest(c, r2));
         acct.executeBatch(c, r2, sig);
         _record("Rolling executeBatch, 2 calls: whole transaction gas", _lastTxGas());

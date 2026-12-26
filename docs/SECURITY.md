@@ -137,7 +137,12 @@ These are the points where the claims above are an argument of mine rather than 
    long messages with a collision-resistant hash; that puts a 256-bit collision search on the list of
    things an attacker who chooses messages can try.
 6. **The account.** Replay, domain separation between `execute`, batches, recovery and user operations,
-   and the rule that a failed call still consumes the key are outside every paper cited here.
+   and the rule that a failed call still consumes the key are outside every paper cited here. That last
+   rule needs a companion: a direct call can be relayed by anyone, the relayer chooses the gas, and a
+   call that runs out of gas is a failed call. So the owner signs a gas floor with every direct call, in
+   the low 32 bits of the word that carries the next root, and the account reverts as a whole when it
+   has less than that when it makes the call. Without it a relayer could spend a key on a call that
+   never had a chance (reported by Zealynx, December 2026; `test_relayer_cannot_starve_the_call`).
 
 7. **Later seeds are derived.** After `2^LOG_LIFETIME` leaves the account uses
    `keccak256(pubSeed | epoch)` as its public seed. The paper's parameter `P` is sampled at random and

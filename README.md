@@ -11,11 +11,11 @@
 A post-quantum smart account for the EVM. Its signatures are hash-based and need nothing but keccak256;
 every transaction is signed by a tiny XMSS tree of its own.
 
-**The cheapest post-quantum account on Ethereum today: a 572-byte signature, 69,797 gas for a whole transaction.**
+**The cheapest post-quantum account on Ethereum today: a 572-byte signature, 69,879 gas for a whole transaction.**
 
 | | |
 |---|---|
-| A whole transaction, called directly | 69,797 gas under the Amsterdam rules, which are live on Sepolia; 67,297 under the rules before them |
+| A whole transaction, called directly | 69,879 gas under the Amsterdam rules, which are live on Sepolia; 67,379 under the rules before them |
 | Signature | 572 bytes, where Falcon-512 takes 666 and ML-DSA-44 2,420 |
 | A user operation through ERC-4337 | 135,899 gas, where the leanest ECDSA account pays 93,357 |
 | An EIP-8141 frame transaction | 70,722 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
@@ -68,12 +68,21 @@ other column is the rules before it.
 
 | Parameter set | Hash bytes | Signature | Gas | Gas under Amsterdam rules |
 |---|---|---|---|---|
-| `l1` (default): 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,297 | 69,797 |
-| `s160`: every size of `l1` scaled from 128 to 160 bits | 20 | 872 B | 78,715 | 86,936 |
-| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,529 | 93,080 |
-| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,352 | 88,984 |
+| `l1` (default): 16-byte hash values, as SLH-DSA-128 | 16 | 572 B | 67,379 | 69,879 |
+| `s160`: every size of `l1` scaled from 128 to 160 bits | 20 | 872 B | 78,749 | 86,936 |
+| `ef`: every size from the bounds of ePrint 2025/055 | 26 | 990 B | 76,611 | 93,080 |
+| `ef 12`: the same for 2^12 one-time keys per seed instead of 2^20 | 24 | 915 B | 75,448 | 88,984 |
 
 `python tools/security_bounds.py l1` prints what a parameter set gives, term by term.
+
+Anyone may relay a direct call, and whoever relays chooses its gas. The key rolls before the call and
+stays rolled if the call fails, so a relayer could give enough gas for the signature check and too little
+for the call, and spend the key on a call that never had a chance. The owner therefore signs a gas floor
+with every direct call: the gas the account must still have when it makes the call, or the whole
+transaction reverts and the signature stays good. The floor sits in the low 32 bits of the word that
+carries the next root, which are free in every parameter set, so it adds no calldata. The figures above
+are of calls that sign one. The floor was added after [Zealynx pointed out the gap](https://ethereum-magicians.org/t/30969/2);
+the ERC-4337 and frame-transaction paths never had it, their gas is under the signature already.
 
 ### After Amsterdam the signature size is the price
 
@@ -84,7 +93,7 @@ A transaction pays at least 64 gas for every byte of calldata, whatever the byte
 A direct `execute` with `ef` carries 1,220 bytes of calldata and costs 15,000 + 64 x 1,220 =
 93,080 gas, on Sepolia and in the local tests alike. That is the floor: the hash-chain steps and the
 storage write fit under it and cost nothing extra. With `l1` the same call carries 804 bytes, its floor
-is 66,456, and it costs 69,797: just above. With `s160` it carries 1,124 bytes and costs exactly its
+is 66,456, and it costs 69,879: just above. With `s160` it carries 1,124 bytes and costs exactly its
 floor, 15,000 + 64 x 1,124 = 86,936. Two consequences:
 
 * For a hash-based account the number to minimise is now bytes, not verification gas. A 4,164-byte
@@ -98,7 +107,7 @@ Amsterdam puts on state creation does not reach it.
 
 ### Several calls under one signature
 
-`executeBatch` with two calls costs 75,357 gas, against 134,594
+`executeBatch` with two calls costs 75,400 gas, against 134,758
 for two separate transactions. A batch is atomic.
 
 ### The signer's work for gas
@@ -108,13 +117,13 @@ number of expected tries; a higher target means fewer chain steps on chain:
 
 | Signer tries (`--tries`) | Verifier steps | Whole transaction |
 |---|---|---|
-| 2^12 (default) | 166 | 67,297 |
+| 2^12 (default) | 166 | 67,379 |
 | 2^16 | 145 | 65,590 |
 | 2^20 (about one second per signature on a laptop) | 128 | 64,150 |
 
 ePrint 2025/1332 chooses its target sums the same way. More tries need a slightly longer randomizer, which
 the generator accounts for. The last two rows were measured before the account gained its wallet-facing
-view functions and may be a few tens of gas off.
+view functions and the gas floor of a direct call, and are about a hundred gas low.
 
 ### Through ERC-4337
 
@@ -136,8 +145,9 @@ the 218 chain steps of 40 chains count, against 185 steps of 35.
 
 ### On Sepolia
 
-On the live Sepolia network every path of the account has run with `l1` and with `ef` (2026-12-05; the
-contracts have since been tidied without a change in behaviour or in any measured figure):
+On the live Sepolia network every path of the account has run with `l1` and with `ef` (2026-12-05; since
+then the contracts have been tidied without a change in behaviour, and the direct call has gained the
+gas floor described above, which the deployed code does not have):
 creation, user operations, a direct call and a recovery with the stateless key. For `l1` the factory is at
 `0x2ee03f0c85c7ea98ee7f9d71a50e0b13bbd5c4fe` and an account at
 `0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2`: 531,198 gas to create, 340,934 for its first user operation,
@@ -171,7 +181,7 @@ parameters from their own code:
 | | Old rules | Amsterdam rules |
 |---|---|---|
 | Create an account through the factory | 111,888 | 531,338 |
-| `execute` through a clone (direct account: 67,297 / 69,797) | 70,429 | 73,429 |
+| `execute` through a clone (direct account: 67,379 / 69,879) | 70,487 | 73,487 |
 | `handleOps` through a clone, steady state | 116,931 | 140,231 |
 
 A clone pays 3,100 to 4,300 gas per transaction for the delegate call. Its address is known before it exists.
@@ -223,7 +233,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |
 | `docs/SECURITY.md`, `tools/security_bounds.py` | the scheme against the papers it comes from, and the bound of ePrint 2025/055 evaluated for each parameter set |
-| `test/formal/`, `docs/FORMAL.md`, `tools/formal.py` | 13 properties of the account's logic, proved symbolically for every answer a signature verifier could give, and a mutation run that checks the properties notice 16 planted bugs |
+| `test/formal/`, `docs/FORMAL.md`, `tools/formal.py` | 13 properties of the account's logic, proved symbolically for every answer a signature verifier could give, and a mutation run that checks the properties notice 18 planted bugs |
 | `tools/ref_verify.py` | a second verifier written from the specification alone, with its own Keccak-256, run against the signer's vectors |
 | `tools/bundler_op.py` | sends a user operation of a deployed account through a public ERC-4337 bundler |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |

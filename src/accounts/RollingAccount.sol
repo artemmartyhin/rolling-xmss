@@ -70,6 +70,12 @@ contract RollingAccount is IRollingKeyAccount {
     /// @dev The owner slot holds the root in its high N bytes and the nonce in the bits below.
     uint256 internal constant NONCE_MASK = (1 << TS_N_SHIFT) - 1;
 
+    /// @dev The word that carries the next root to `execute` and `executeBatch` has room below the root:
+    ///      at least 48 bits in every parameter set, see the constructor. Its low 32 bits are the gas
+    ///      floor of the call. They are under the signature with the rest of the word and cost no calldata
+    ///      of their own, which matters where a transaction pays for every byte.
+    uint256 private constant GAS_FLOOR_MASK = 0xffffffff;
+
     /// @dev Domain tags: an `execute` signature can never be used as a `recover` signature or vice versa.
     bytes32 private constant EXEC_TAG = keccak256("RollingAccount.execute");
     bytes32 private constant BATCH_TAG = keccak256("RollingAccount.executeBatch");
@@ -121,6 +127,10 @@ contract RollingAccount is IRollingKeyAccount {
     /// @param index Position of the failing call.
     error BatchCallFailed(uint256 index);
 
+    /// @notice The transaction left the account less gas for its call than the owner signed for. Nothing
+    ///         changed: the key did not roll and the same signature can be relayed again with more gas.
+    error InsufficientGas();
+
     /// @notice Constructor arguments outside the supported range.
     error InvalidHeight();
 
@@ -154,10 +164,18 @@ contract RollingAccount is IRollingKeyAccount {
     /// @notice Execute a call authorised by the current tree and hand ownership to the next tree.
     /// @dev Anyone may relay. The key rolls before the inner call, so the call cannot re-enter with the
     ///      same signature, and it rolls even if the call fails.
+    ///
+    ///      Whoever relays chooses the gas of the transaction, and a call receives at most 63/64 of what is
+    ///      left (EIP-150). Without a floor a relayer could give just enough for the signature check and
+    ///      let the call run out of gas, which would spend the key on a call that never had a chance. So
+    ///      the owner signs a floor: the low 32 bits of `nextRoot` are the gas the account must still have
+    ///      when it makes the call, or the whole transaction reverts. Zero means no floor. A wallet sets it
+    ///      to what the call needs, times 64/63, with a margin.
     /// @param to Callee.
     /// @param value ETH to send with the call.
     /// @param data Calldata for the callee.
-    /// @param nextRoot Root of tree `nonce + 1`, left-aligned. Covered by the signature.
+    /// @param nextRoot Root of tree `nonce + 1`, left-aligned, and the gas floor in the low 32 bits. Covered
+    ///        by the signature.
     /// @param sig TS-XMSS signature of `digest(to, value, data, nextRoot)` by a leaf of tree `nonce`.
     /// @return success Result of the inner call.
     /// @return ret Return data of the inner call.
@@ -169,6 +187,7 @@ contract RollingAccount is IRollingKeyAccount {
         returns (bool success, bytes memory ret)
     {
         (uint64 nonce, uint32 leaf) = _roll(digest(to, value, data, nextRoot), nextRoot, sig);
+        if (gasleft() < uint256(nextRoot) & GAS_FLOOR_MASK) revert InsufficientGas();
         // An account exists to make arbitrary calls chosen by its owner: the callee and the value are
         // covered by the signature, and all state is final before the call. The event reports the outcome
         // of the call, so it has to follow it.
@@ -185,7 +204,8 @@ contract RollingAccount is IRollingKeyAccount {
     ///      because the signature is public by then. Atomicity comes from running the calls in a
     ///      self-call that reverts as a whole.
     /// @param calls Calls to make, in order.
-    /// @param nextRoot Root of tree `nonce + 1`, left-aligned. Covered by the signature.
+    /// @param nextRoot Root of tree `nonce + 1`, left-aligned, and in the low 32 bits the gas the account
+    ///        must still have when it starts the batch, see `execute`. Covered by the signature.
     /// @param sig TS-XMSS signature of `batchDigest(calls, nextRoot)` by a leaf of tree `nonce`.
     /// @return success True if every call succeeded.
     function executeBatch(Call[] calldata calls, bytes32 nextRoot, bytes calldata sig)
@@ -194,6 +214,7 @@ contract RollingAccount is IRollingKeyAccount {
         returns (bool success)
     {
         (uint64 nonce, uint32 leaf) = _roll(batchDigest(calls, nextRoot), nextRoot, sig);
+        if (gasleft() < uint256(nextRoot) & GAS_FLOOR_MASK) revert InsufficientGas();
         try this.runBatch(calls) {
             success = true;
         } catch {

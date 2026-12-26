@@ -147,7 +147,7 @@ contract RollingAccountFactoryTest is SignerTest {
         _record("createAccount (clone): whole transaction gas", _lastTxGas());
 
         address to = address(0xBEEF);
-        bytes32 next = _tsRoot(H, 1);
+        bytes32 next = _tsRoot(H, 1) | bytes32(FLOOR);
         bytes memory sig = _tsSign(H, 0, acct.digest(to, 0, "", next));
         (bool ok,) = address(acct).call(abi.encodeCall(RollingAccount.execute, (to, 0, "", next, sig)));
         assertTrue(ok);

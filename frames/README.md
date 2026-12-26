@@ -51,7 +51,7 @@ leanSPHINCS is the post-quantum scheme the EIP builds in. Its verification is ch
 commit, and the transaction pays for the bytes: the calldata floor of 64 gas per byte binds. This account
 costs a seventh of that, and a little over three times what an ECDSA account costs.
 
-A direct `execute` of `RollingAccount` costs 69,797 gas under the rules of the Amsterdam upgrade and needs
+A direct `execute` of `RollingAccount` costs 69,879 gas under the rules of the Amsterdam upgrade and needs
 somebody else to send it, and a user operation through the ERC-4337 EntryPoint costs 135,899. A frame
 transaction is sent and paid for by the account itself.
 

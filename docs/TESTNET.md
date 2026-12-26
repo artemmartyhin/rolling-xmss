@@ -6,9 +6,15 @@ stateful wallet of the Rust signer. The broadcaster acts as its own bundler and 
 
 ## Live on Sepolia
 
-Current code, 2026-12-05, both parameter sets. Every path of the account has run on a live network:
+The code of 2026-12-05, both parameter sets. Every path of the account has run on a live network:
 creation through the factory, user operations through the EntryPoint, direct calls and a recovery. After
 each step the root in the account equalled the root the wallet computes for the next tree.
+
+The code has changed once since in a way that touches these runs: on 2026-12-26 a direct call gained a
+gas floor, which the owner signs in the low 32 bits of the word with the next root. The calldata has the
+same layout, so the direct calls below are valid for the current code too, as calls without a floor. A
+call that signs one costs 82 gas more in the local tests. The deployed contracts are the ones without
+the check.
 
 ### Default parameter set `l1` (16-byte hash values)
 

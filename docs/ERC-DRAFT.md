@@ -97,6 +97,15 @@ differ per account, such as a public seed, are exposed by functions the scheme d
 4. **A failed call still rolls.** If the authorised call or batch fails, the account MUST keep the new
    key and sequence number. It MAY report the failure. It MUST NOT revert the whole transaction for that
    reason alone, because the signature has been published and would stay valid.
+
+   **But the call must have had its gas.** Where somebody other than the owner chooses the gas of the
+   transaction, as with a direct call that anyone may relay, the signed message MUST contain the gas the
+   account must still have when it makes the call, and the account MUST revert the whole transaction,
+   key and sequence number unchanged, when it has less. Otherwise the relayer can give enough gas for
+   the signature check and too little for the call, which then fails and, by this rule, spends the key.
+   A revert here leaves the signature usable for the same message only, which is what the owner signed.
+   Paths where the gas of the call is already under the signature, such as an ERC-4337 user operation,
+   need nothing more.
 5. **No off-chain signatures by the rolling key.** The account MUST NOT accept the rolling key for
    ERC-1271 `isValidSignature`, for permits, or for any check that does not roll the key. If it
    implements ERC-1271 at all, it MUST use a different key whose scheme is not one-time.
@@ -201,7 +210,7 @@ Measured cost of following these rules, whole transactions with an empty inner c
 
 | | Old gas rules | Rules live on Sepolia |
 |---|---|---|
-| direct call, 572-byte signature | 67,297 | 69,797 |
+| direct call, 572-byte signature | 67,379 | 69,879 |
 | user operation through EntryPoint v0.7 | 113,299 | 135,899 |
 | the same from a minimal ECDSA account | 78,857 | 93,357 |
 | recovery, 3,352-byte stateless signature | 156,340 | 236,440 |
@@ -214,8 +223,16 @@ signatures by one key did not yield a forgery in about a thousand attempts each,
 1 to 3% of attempts and sixteen in a quarter to a third, depending on the parameter set. Reuse is never safe; these figures only say how fast it fails.
 
 **Front-running.** Anyone can submit a signed action or a signed recovery. That is harmless because the
-message fixes what happens. A wallet MUST NOT sign two actions for one sequence number unless it accepts
-that either may land.
+message fixes what happens, the gas the call is given included (rule 4). A wallet MUST NOT sign two
+actions for one sequence number unless it accepts that either may land.
+
+**Gas chosen by the relayer.** A call receives at most 63/64 of the gas its caller has left. An account
+that rolls its key before the call and keeps the roll when the call fails hands whoever relays a way to
+burn a signed action. In the reference implementation without a floor it works on calls that need about
+200,000 gas or more; below that the account itself runs out after the call and the transaction reverts.
+The attacker pays the gas and gains nothing but the owner's lost action, and in a call that swallows
+the failure of an inner call it can do more than that. The second part of rule 4 closes it. Reported
+for the reference implementation by Zealynx in December 2026.
 
 **Recovery is a second way in.** Whoever holds the recovery secret controls the account. It deserves
 more protection than the everyday key, not less, and rule 10 exists because the natural implementation,

@@ -15,6 +15,9 @@ abstract contract SignerTest is Recorded {
     ///      not get the recovery keys with it.
     bytes32 internal constant SK_COLD = keccak256("test-sk-cold");
     bytes32 internal constant PS = keccak256("test-pub");
+    /// @dev The gas floor the measured direct calls sign, in the low bits of the word with the next root:
+    ///      nonzero, so that those transactions carry the bytes a real one carries.
+    uint256 internal constant FLOOR = 50_000;
 
     /// @dev The first SEED_LEN bytes of PS, as the signer CLI expects them.
     function _seed() internal pure returns (bytes memory b) {

@@ -36,6 +36,8 @@ contract Witness {
 contract RollingAccountFormal is Test {
     uint256 internal constant HEIGHT = 2;
     uint256 internal constant NONCE_MASK = (1 << TS_N_SHIFT) - 1;
+    /// The low bits of the word with the next root: the gas floor of a direct call.
+    uint256 internal constant GAS_FLOOR_MASK = 0xffffffff;
     uint256 internal constant TREE_MASK = (1 << (TS_LOG_LIFETIME - HEIGHT)) - 1;
     uint256 internal constant HOT = uint256(keccak256("formal.oracle.hot"));
     uint256 internal constant REC = uint256(keccak256("formal.oracle.recovery"));
@@ -137,7 +139,8 @@ contract RollingAccountFormal is Test {
 
     /// A direct call is accepted exactly when the verifier accepts a key of the current tree. Then the
     /// key in force becomes the signed next key and the number grows by one. Otherwise the call reverts
-    /// and nothing changes.
+    /// and nothing changes. An accepted call can still be refused for one reason only, its gas floor, and
+    /// that too changes nothing. Gas is symbolic here, so every floor but zero can refuse.
     function check_execute_rolls_iff_accepted(
         uint256 state,
         bool hotOk,
@@ -150,17 +153,21 @@ contract RollingAccountFormal is Test {
         _given(state, hotOk, leaf, false);
         (bool done,) =
             address(acct).call(abi.encodeCall(RollingAccount.execute, (address(witness), value, data, next, sig)));
-        if (_accepted(state, hotOk, leaf)) {
-            assert(done);
-            assert(_state() == _rolled(state, next));
-        } else {
+        if (!_accepted(state, hotOk, leaf)) {
             assert(!done);
             assert(_state() == state);
+        } else if (done) {
+            assert(_state() == _rolled(state, next));
+        } else {
+            assert(uint256(next) & GAS_FLOOR_MASK != 0);
+            assert(_state() == state);
+            assert(address(witness).balance == 0);
         }
     }
 
     /// What the verifier is asked is what the call says: the stored key, the tree height, and the digest
-    /// of exactly this callee, value, data and next key under the current number.
+    /// of exactly this callee, value, data and next key under the current number. The gas floor is in the
+    /// word with the next key, so it is under the same digest.
     function check_execute_verifies_this_call(
         uint256 state,
         uint32 leaf,
@@ -176,7 +183,10 @@ contract RollingAccountFormal is Test {
         assert(acct.digest(address(witness), value, data, next) == digest);
         (bool done,) =
             address(acct).call(abi.encodeCall(RollingAccount.execute, (address(witness), value, data, next, sig)));
-        assert(done);
+        if (!done) {
+            assert(uint256(next) & GAS_FLOOR_MASK != 0); // refused for its gas floor: nothing to inspect
+            return;
+        }
         assert(_asked(HOT, 1) == SEED);
         assert(uint256(_asked(HOT, 2)) == HEIGHT);
         assert(_asked(HOT, 3) == bytes32(state));
@@ -316,7 +326,8 @@ contract RollingAccountFormal is Test {
                      the key moves only by a signature
     //////////////////////////////////////////////////////////////*/
 
-    /// The same rule for a batch: accepted exactly when the verifier accepts a key of the current tree.
+    /// The same rule for a batch: accepted exactly when the verifier accepts a key of the current tree,
+    /// and an accepted batch is refused only for its gas floor, with nothing changed.
     function check_batch_rolls_iff_accepted(
         uint256 state,
         bool hotOk,
@@ -332,12 +343,13 @@ contract RollingAccountFormal is Test {
         bytes32 digest = _batchDigest(state, calls, next);
         assert(acct.batchDigest(calls, next) == digest);
         (bool done,) = address(acct).call(abi.encodeCall(RollingAccount.executeBatch, (calls, next, sig)));
-        if (_accepted(state, hotOk, leaf)) {
-            assert(done);
+        if (_accepted(state, hotOk, leaf) && done) {
             assert(_state() == _rolled(state, next));
             assert(_asked(HOT, 4) == digest);
         } else {
+            // not accepted, or accepted and refused for its gas floor
             assert(!done);
+            if (_accepted(state, hotOk, leaf)) assert(uint256(next) & GAS_FLOOR_MASK != 0);
             assert(_state() == state);
             assert(address(witness).balance == 0);
         }
