@@ -147,12 +147,15 @@ the 218 chain steps of 40 chains count, against 185 steps of 35.
 
 On the live Sepolia network every path of the account has run with `l1` and with `ef` (2026-12-05; since
 then the contracts have been tidied without a change in behaviour, and the direct call has gained the
-gas floor described above, which the deployed code does not have):
+gas floor described above, which went to Sepolia separately, see the end of this section):
 creation, user operations, a direct call and a recovery with the stateless key. For `l1` the factory is at
 `0x2ee03f0c85c7ea98ee7f9d71a50e0b13bbd5c4fe` and an account at
 `0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2`: 531,198 gas to create, 340,934 for its first user operation,
 145,106 for a steady-state one, 72,541 for a direct `execute` and 236,440 for a recovery. For `ef` the
 account is `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`: 154,516, 93,080 and 369,560 for the last three.
+The current code, with the gas floor, went to Sepolia on 2026-12-26 (factory
+`0xb05532a7804a8cdc18d187d6cd5df76865c0fff0`). There a call signed with a floor of 1,000,000 gas reverted
+when it was relayed with 300,000 and landed, with the same signature, when it was relayed with 1,300,000.
 Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 ### As an EIP-8141 frame transaction

@@ -11,10 +11,30 @@ creation through the factory, user operations through the EntryPoint, direct cal
 each step the root in the account equalled the root the wallet computes for the next tree.
 
 The code has changed once since in a way that touches these runs: on 2026-12-26 a direct call gained a
-gas floor, which the owner signs in the low 32 bits of the word with the next root. The calldata has the
-same layout, so the direct calls below are valid for the current code too, as calls without a floor. A
-call that signs one costs 82 gas more in the local tests. The deployed contracts are the ones without
-the check.
+gas floor, which the owner signs in the low 32 bits of the word with the next root. The contracts of
+2026-12-05 in the tables further down are the ones without that check. The calldata has the same layout,
+so their direct calls are valid for the current code too, as calls without a floor. The current code went
+to Sepolia the same day, next section. User operations and the recovery were not run again on it.
+
+### The gas floor, 2026-12-26 (`l1`)
+
+The code of commit `be478c7`: a new factory, a new account, and the case the floor exists for. The owner
+signed a direct call with a floor of 1,000,000 gas, and it was relayed twice with the same signature.
+
+| | Address or transaction | Gas |
+|---|---|---|
+| Factory | `0xb05532a7804a8cdc18d187d6cd5df76865c0fff0` | 14,985,535 to deploy (`0x5652b399c541f1a724dda039c490292ee670f547aecdb1e5b11b66dea973688c`) |
+| Implementation behind the clones | `0xC9c5e834AcA76864803675dCcA7C5448719810A2` | included above |
+| Account, a 130-byte clone | `0xEe9Fd4D2E283b029bf899aa21eB36e56dc85147B` | 531,198 to create (`0x356de3bba79a86bcd5753605b0b00ba7842b10f2a888d7917bb74cbf273c5456`) |
+| Direct `execute`, floor 1,000,000, relayed with a gas limit of 300,000 | `0xedb1f6ad559b92fedf8ba46908d04319713268fb80cf579d6cc0c7169a4ed716` | 66,909, reverted with `InsufficientGas` |
+| The same signature, relayed with a gas limit of 1,300,000 | `0x6e175bba5a3f4c4f1aab6604acc5fe3d3601452160b3dc5a4e4dfabb59802ec2` | 69,831 |
+| Direct `execute`, an empty call to a fresh address, floor 50,000 | `0x6a4a688d3d00a335e431982107a6a19c268888a6ad1d639310541a2c2b69c4f7` | 72,587 |
+
+The account's key state was read after each step. After the reverted relay it had not moved: the same
+root, transaction number 0. After each of the two calls that landed it was the root the wallet computes
+for the next tree, with the bits of the floor not stored. The local tests under the Amsterdam profile give
+73,487 for the last row. The row before it is cheaper mostly because its callee is the sender of the
+transaction, an address that is already warm.
 
 ### Default parameter set `l1` (16-byte hash values)
 
