@@ -33,7 +33,7 @@ The E-SHRINCS row was added on 2026-12-27.
 | Verifier | Kind | Signature | Verify | Verify + 16 gas per signature byte | Signature bytes at 64 gas |
 |---|---|---|---|---|---|
 | rolling-xmss `l1`, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 | 44,800 |
-| E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree; verifier written here | 546 B | 28,856 | 37,592 | 34,944 |
+| E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree | 546 B | 28,856 | 37,592 | 34,944 |
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
 | QVault | stateful | 916 B | 46,759 | 61,415 | 58,624 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 | 156,672 |
@@ -57,6 +57,8 @@ authentication path and no second key if a transaction has to be signed again. I
 have since made FORS+C their main scheme; the verifier is taken from the commit their post links,
 which no branch holds any more.
 
+The E-SHRINCS row is the only one whose verifier is not its authors' code: they publish none, and the
+one measured was written in this repository from their specification.
 [E-SHRINCS](https://ethereum-magicians.org/t/30740) is the proposal closest to this repository's
 account, and it has its own section [below](#the-closest-design-as-a-whole-transaction). Its authors
 estimate the pure-EVM verification at about 40,000 gas with the signature's calldata at 16 gas per byte;

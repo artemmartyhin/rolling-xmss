@@ -26,7 +26,7 @@ PAGE = os.path.join(ROOT, "bench", "README.md")
 HASH = [
     ("rolling-xmss", "208-bit hashes · stateful (1,024 keys)", "rolling-xmss `ef`, tree of 1,024"),
     ("rolling-xmss", "128-bit hashes · stateful (1,024 keys)", "rolling-xmss `l1`, tree of 1,024"),
-    ("E-SHRINCS WOTS+C", "no tree · verifier written here", "E-SHRINCS WOTS+C, w = 16"),
+    ("E-SHRINCS WOTS+C *", "one key per transaction · no tree", "E-SHRINCS WOTS+C, w = 16"),
     ("QVault", "stateful (1,024 keys)", "QVault"),
     ("RivaLabs FORS+C", "one key per transaction", "RivaLabs FORS+C"),
     ("RivaLabs WOTS+C", "one key per transaction · no tree", "RivaLabs WOTS+C"),
@@ -40,7 +40,7 @@ HASH = [
 ALL = [
     ("rolling-xmss", "hash-based · 128-bit hashes", "rolling-xmss `l1`, tree of 1,024"),
     ("rolling-xmss", "hash-based · 208-bit hashes", "rolling-xmss `ef`, tree of 1,024"),
-    ("E-SHRINCS WOTS+C", "hash-based · verifier written here", "E-SHRINCS WOTS+C, w = 16"),
+    ("E-SHRINCS WOTS+C *", "hash-based · one key per transaction", "E-SHRINCS WOTS+C, w = 16"),
     ("QVault", "hash-based · stateful (1,024 keys)", "QVault"),
     ("RivaLabs FORS+C", "hash-based · one key per transaction", "RivaLabs FORS+C"),
     ("RivaLabs WOTS+C", "hash-based · one key per transaction", "RivaLabs WOTS+C"),
@@ -79,12 +79,15 @@ def resolve(chart, rows):
 BLUE, ORANGE, INK, INK2, GRID, SURFACE = "#257de0", "#f47230", "#191919", "#666666", "#e6e6e6", "#ffffff"
 W, LEFT, RIGHT, TOP, ROW, BAR = 1100, 330, 110, 118, 46, 20
 fmt = lambda n: f"{n:,}"
+# Under a chart that has a row marked with an asterisk.
+NOTE = "* E-SHRINCS publishes no contract. Its verifier was written in this repository from its specification."
 
 
 def draw(path, data, title, subtitle, label, xmax, step):
     rows = sorted(((n, k, b, v, v + 16 * b) for n, k, b, v in data), key=lambda r: r[4])
     plot = W - LEFT - RIGHT
-    H = TOP + ROW * len(rows) + 64
+    noted = any(name.endswith("*") for name, *_ in rows)
+    H = TOP + ROW * len(rows) + 64 + (26 if noted else 0)
     x = lambda g: LEFT + plot * g / xmax
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
          f'font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="{label}">',
@@ -111,6 +114,8 @@ def draw(path, data, title, subtitle, label, xmax, step):
         o.append(f'<path d="M{sx:.1f},{y} h{w2 - 1 - r:.1f} a{r},{r} 0 0 1 {r},{r} v{BAR - 2 * r} a{r},{r} 0 0 1 -{r},{r} h-{w2 - 1 - r:.1f} z" fill="{ORANGE}">'
                  f'<title>{name}: signature {fmt(nbytes)} bytes, {fmt(16 * nbytes)} gas</title></path>')
         o.append(f'<text x="{x(total) + 8:.1f}" y="{y + 15}" font-size="14" font-weight="{weight}" fill="{INK}">{fmt(total)}</text>')
+    if noted:
+        o.append(f'<text x="24" y="{H - 18}" font-size="12" fill="{INK2}">{NOTE}</text>')
     o.append('</svg>')
     open(path, "w", encoding="utf-8", newline="\n").write("\n".join(o) + "\n")
     print("wrote", os.path.relpath(path, ROOT).replace(os.sep, "/"), W, "x", H)
@@ -170,7 +175,7 @@ def main():
     draw(os.path.join(out, "bench.svg"), resolve(HASH, rows),
          "Gas to verify one hash-based signature on the EVM",
          f"Verification plus 16 gas per signature byte. One harness, same compiler settings and procedure for all, {date}.",
-         "Gas to verify one hash-based signature on the EVM, seven verifiers, ours in two parameter sets",
+         "Gas to verify one hash-based signature on the EVM, eight verifiers, ours in two parameter sets",
          180000, 30000)
     draw(os.path.join(out, "bench_pq.svg"), resolve(ALL, rows),
          "Gas to verify one post-quantum signature on the EVM, without precompiles",
