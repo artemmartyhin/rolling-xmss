@@ -20,15 +20,20 @@ digits walk as many steps as valid signatures do on average. QVault's own publis
 falls inside the measured range (38,936 to 55,061). WOTS-39 (`test/Wots39.t.sol`) is measured the same way.
 RivaLabs' WOTS+C ships no fixtures either: `test/WotsC.t.sol` holds a signer written from the verifier and
 checks that the recovered address is the signer's and that a damaged signature recovers another one.
+E-SHRINCS ships no contract at all, only a client patch: `rivals/EShrincs.sol` is a verifier written here
+from section 4.2 of its specification, and `rivals/EShrincsSigner.sol` a signer written plainly from the
+same text, against which the verifier is checked. Neither was run against the authors' test vectors.
 
 Results on 2026-12-22. This repository is measured in two parameter sets: its default `l1`, with the
 128-bit hash values that QVault, RivaLabs and leanSphincs also use (Quanta uses 256-bit values), and `ef`,
 with 208-bit values sized by the bounds of ePrint 2025/055. The last column is the least a transaction pays for the
 signature bytes under the Amsterdam rules, 64 gas per byte of calldata, before any verification.
+The E-SHRINCS row was added on 2026-12-27.
 
 | Verifier | Kind | Signature | Verify | Verify + 16 gas per signature byte | Signature bytes at 64 gas |
 |---|---|---|---|---|---|
 | rolling-xmss `l1`, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 | 44,800 |
+| E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree; verifier written here | 546 B | 34,672 | 43,408 | 34,944 |
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
 | QVault | stateful | 916 B | 46,759 | 61,415 | 58,624 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 | 156,672 |
@@ -52,6 +57,11 @@ authentication path and no second key if a transaction has to be signed again. I
 have since made FORS+C their main scheme; the verifier is taken from the commit their post links,
 which no branch holds any more.
 
+[E-SHRINCS](https://ethereum-magicians.org/t/30740) is the proposal closest to this repository's
+account, and it has its own section [below](#the-closest-design-as-a-whole-transaction). Its authors
+estimate the pure-EVM verification at about 40,000 gas with the signature's calldata at 16 gas per byte;
+the verifier written here measures 43,408 by the procedure of this page, the call included.
+
 Both rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
 procedures. To measure the `ef` row, switch the parameter set as the main README describes and run the
 harness again.
@@ -62,6 +72,38 @@ The charts are drawn by `tools/bench_chart.py` from the tables on this page.
 
 These schemes do different jobs: stateless signatures solve a harder problem than stateful ones.
 With 10,000 optimizer runs RivaLabs' FORS+C verifies in 28,993 and this repository's `l1` set in 23,984.
+
+## The closest design, as a whole transaction
+
+E-SHRINCS and this repository's account do the same thing day to day: one one-time key is in force, every
+transaction signs with it and installs the next, and a stateless key stands behind it. They differ in
+three ways that show in the figures.
+
+* E-SHRINCS is a transaction type. Its own figure, 55,624 gas for a transfer, is for a client with the
+  proposal built in: its authors' patched go-ethereum, which was not run here. This account is a contract
+  and needs no change to Ethereum.
+* It keeps one key where this account keeps a tree of four. A transaction that has to be signed again,
+  a fee bump for instance, goes through its stateless key: 7,804 bytes and about 517,000 gas by the
+  proposal's own figures. This account signs it with a spare leaf, at the usual price.
+* Its digits sum to 240, the average, so signing takes about 66 tries where this account's signer spends
+  about 3,800 hashes on its randomizer, and verification takes 240 chain steps where this account
+  takes 166.
+
+So what does its everyday signature cost as a contract, the form that works today? Measured as
+`RollingAccount.execute` is, one whole transaction with an empty call to a fresh address
+(`test/rivals/EShrincs.t.sol` in the main project, under both sets of gas rules):
+
+| Account | Signature | Rules before Amsterdam | Amsterdam rules |
+|---|---|---|---|
+| rolling-xmss, four keys per transaction | 572 B | 67,379 | 69,879 |
+| E-SHRINCS's key, commitment cut to 24 bytes to share a slot with the nonce | 546 B | 82,068 | 84,568 |
+| E-SHRINCS's key, 32-byte commitment as specified, nonce in a slot of its own | 546 B | 87,177 | 97,777 |
+
+The account around the key is this repository's, with the same arguments and the same event as
+`RollingAccount.execute`, and nothing the measured call does not need: no stateless fallback, no batch,
+no gas floor. The proposal specifies a 32-byte key commitment and binds each key to the account's nonce,
+which in a contract is a second storage slot, the last row. The row above it is not the proposal's
+layout: it is the least such an account could pay.
 
 ## Lattice verifiers
 

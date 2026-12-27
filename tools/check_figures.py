@@ -60,6 +60,9 @@ def both(name, suffix=""):
 
 
 QVAULT = "QVault"
+ESHRINCS = "E-SHRINCS WOTS+C, w = 16"
+ES_PACKED = "E-SHRINCS account, one slot: whole transaction gas"
+ES_SPEC = "E-SHRINCS account, commitment and nonce in two slots: whole transaction gas"
 
 CLAIMS = [
     # file, text that picks the line, figures the line must carry
@@ -68,7 +71,15 @@ CLAIMS = [
     ("README.md", "| Signature | 572", ["old:" + SIG]),
     ("README.md", "| A user operation through ERC-4337", ["new:" + OPS, "new:" + OPS_ECDSA]),
     ("README.md", "| An EIP-8141 frame transaction", ["frames:call", "frames:leansphincs"]),
-    ("README.md", "| Verification, next to other hash-based verifiers", [f"bench:{L1}:with16"]),
+    ("README.md", "| Verification, next to other hash-based verifiers",
+     [f"bench:{L1}:with16", f"bench:{QVAULT}:with16", f"bench:{ESHRINCS}:with16"]),
+    ("README.md", "and put in a contract account of the same shape, costs", ["new-rivals:" + ES_PACKED]),
+    ("README.md", "Amsterdam rules, against", ["new:" + EXECUTE, "old-rivals:" + ES_PACKED, "old:" + EXECUTE]),
+    ("README.md", "key commitment cut to share a storage slot", ["new-rivals:" + ES_SPEC, "old-rivals:" + ES_SPEC]),
+    ("bench/README.md", "| rolling-xmss, four keys per transaction", ["old:" + SIG] + both(EXECUTE)),
+    ("bench/README.md", "| E-SHRINCS's key, commitment cut to 24 bytes", both(ES_PACKED, "-rivals")),
+    ("bench/README.md", "| E-SHRINCS's key, 32-byte commitment as specified", both(ES_SPEC, "-rivals")),
+    ("bench/README.md", "the verifier written here measures", [f"bench:{ESHRINCS}:with16"]),
     ("README.md", "| `l1` (default)", ["old:" + SIG] + both(EXECUTE)),
     ("README.md", "| With every size at 160 bits", ["old-s160:" + SIG, "new-s160:" + EXECUTE]),
     ("README.md", "| `s160`: every size", ["old-s160:" + SIG] + both(EXECUTE, "-s160")),
@@ -194,6 +205,8 @@ def main():
         "new": snapshot("amsterdam", "l1"),
         "old-ef": snapshot("old-rules", "ef"),
         "new-ef": snapshot("amsterdam", "ef"),
+        "old-rivals": snapshot("old-rules", "rivals"),
+        "new-rivals": snapshot("amsterdam", "rivals"),
         "old-s160": snapshot("old-rules", "s160"),
         "new-s160": snapshot("amsterdam", "s160"),
         "frames": frames_figures(),
@@ -230,6 +243,7 @@ def main():
     ours = bench[L1]["with16"]
     for anchor, other, digits in (
         ("| Verification, next to other hash-based verifiers", QVAULT, 1),
+        ("| Verification, next to other hash-based verifiers", ESHRINCS, 1),
         ("| Verification, next to the fastest Solidity verifier of Falcon-512", FALCON, 0),
     ):
         ratio = bench[other]["with16"] / ours
@@ -237,8 +251,13 @@ def main():
         line = [text for text in read("README.md").splitlines() if anchor in text]
         if len(line) != 1 or words not in line[0]:
             failures.append(f"README.md: the line with {anchor!r} should say {words!r} ({other} against this repository)")
-    if min(row["with16"] for name, row in bench.items() if "rolling-xmss" not in name) != bench[QVAULT]["with16"]:
-        failures.append("bench/README.md: QVault is no longer the closest verifier, so the first screen of the README is wrong")
+    # The closest verifier is the one of E-SHRINCS written in this repository; the closest that its own
+    # authors publish is QVault. The first screen of the README names both.
+    others = {name: row["with16"] for name, row in bench.items() if "rolling-xmss" not in name}
+    if min(others.values()) != others[ESHRINCS]:
+        failures.append("bench/README.md: E-SHRINCS is no longer the closest verifier, so the first screen of the README is wrong")
+    if min(gas for name, gas in others.items() if name != ESHRINCS) != others[QVAULT]:
+        failures.append("bench/README.md: QVault is no longer the closest published verifier, so the first screen of the README is wrong")
 
     for line in failures:
         print(line)

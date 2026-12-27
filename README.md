@@ -20,7 +20,7 @@ every transaction is signed by a tiny XMSS tree of its own.
 | A user operation through ERC-4337 | 135,899 gas, where the leanest ECDSA account pays 93,357 |
 | An EIP-8141 frame transaction | 70,722 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
 | With every size at 160 bits, [the level proposed for all of Ethereum](https://ethereum-magicians.org/t/30775) | an 872-byte signature, 86,936 gas for a whole transaction (parameter set `s160`) |
-| Verification, next to other hash-based verifiers | 35,379 gas with the signature bytes; the closest costs 1.7 times as much |
+| Verification, next to other hash-based verifiers | 35,379 gas with the signature bytes; the closest verifier its authors publish costs 1.7 times as much (61,415), and the one of E-SHRINCS, written here from its specification, 1.2 times (43,408) |
 | Verification, next to the fastest Solidity verifier of Falcon-512 | 10 times cheaper |
 | On chain | [an account on Sepolia](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2) that has run every path: creation, user operations, a direct call, a recovery |
 
@@ -217,6 +217,15 @@ hash-based verifiers, all measured in one harness, is in [bench/](bench/README.m
 128-bit hash values, the length most of the other projects use, and with the 208-bit values of `ef`.
 
 ![Gas to verify one hash-based signature on the EVM](docs/img/bench.png)
+
+The design closest to this account is [E-SHRINCS](https://ethereum-magicians.org/t/30740), a proposal
+for a new transaction type: one one-time key per transaction with no spare, and a stateless key behind
+it. It ships a client patch and no contract. Its one-time signature, written here from its specification
+and put in a contract account of the same shape, costs 84,568 gas for the same transaction under the
+Amsterdam rules, against 69,879, and 82,068 against 67,379 under the rules before them. That is with its
+key commitment cut to share a storage slot with the nonce: as specified it costs 97,777 and 87,177. Built
+into a client, the proposal gives its own figure as 55,624 gas. The three differences behind these
+figures are [on the same page](bench/README.md#the-closest-design-as-a-whole-transaction).
 
 The same page compares it with the fastest Solidity verifiers of the lattice schemes, built the way their
 authors ship them. Without a precompile the cheapest of them, Falcon-512, verifies in 344,168 gas, 14

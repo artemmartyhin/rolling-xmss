@@ -26,6 +26,7 @@ PAGE = os.path.join(ROOT, "bench", "README.md")
 HASH = [
     ("rolling-xmss", "208-bit hashes · stateful (1,024 keys)", "rolling-xmss `ef`, tree of 1,024"),
     ("rolling-xmss", "128-bit hashes · stateful (1,024 keys)", "rolling-xmss `l1`, tree of 1,024"),
+    ("E-SHRINCS WOTS+C", "no tree · verifier written here", "E-SHRINCS WOTS+C, w = 16"),
     ("QVault", "stateful (1,024 keys)", "QVault"),
     ("RivaLabs FORS+C", "one key per transaction", "RivaLabs FORS+C"),
     ("RivaLabs WOTS+C", "one key per transaction · no tree", "RivaLabs WOTS+C"),
@@ -39,6 +40,7 @@ HASH = [
 ALL = [
     ("rolling-xmss", "hash-based · 128-bit hashes", "rolling-xmss `l1`, tree of 1,024"),
     ("rolling-xmss", "hash-based · 208-bit hashes", "rolling-xmss `ef`, tree of 1,024"),
+    ("E-SHRINCS WOTS+C", "hash-based · verifier written here", "E-SHRINCS WOTS+C, w = 16"),
     ("QVault", "hash-based · stateful (1,024 keys)", "QVault"),
     ("RivaLabs FORS+C", "hash-based · one key per transaction", "RivaLabs FORS+C"),
     ("RivaLabs WOTS+C", "hash-based · one key per transaction", "RivaLabs WOTS+C"),
