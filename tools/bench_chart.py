@@ -24,6 +24,7 @@ PAGE = os.path.join(ROOT, "bench", "README.md")
 
 # Rows of the hash-based chart: label, description, name of the row in the table.
 HASH = [
+    ("rolling-xmss", "128-bit hashes · 4 keys per transaction", "rolling-xmss `l1`, tree of 4, the account's"),
     ("rolling-xmss", "208-bit hashes · stateful (1,024 keys)", "rolling-xmss `ef`, tree of 1,024"),
     ("rolling-xmss", "128-bit hashes · stateful (1,024 keys)", "rolling-xmss `l1`, tree of 1,024"),
     ("E-SHRINCS WOTS+C *", "one key per transaction · no tree", "E-SHRINCS WOTS+C, w = 16"),
@@ -38,8 +39,9 @@ HASH = [
 # Every scheme family, the cheapest verifier of each other project and both parameter sets of this one.
 # Lattice figures: the authors' own build.
 ALL = [
-    ("rolling-xmss", "hash-based · 128-bit hashes", "rolling-xmss `l1`, tree of 1,024"),
-    ("rolling-xmss", "hash-based · 208-bit hashes", "rolling-xmss `ef`, tree of 1,024"),
+    ("rolling-xmss", "hash-based · 4 keys per transaction", "rolling-xmss `l1`, tree of 4, the account's"),
+    ("rolling-xmss", "hash-based · stateful (1,024 keys)", "rolling-xmss `l1`, tree of 1,024"),
+    ("rolling-xmss", "hash-based · 208-bit · 1,024 keys", "rolling-xmss `ef`, tree of 1,024"),
     ("E-SHRINCS WOTS+C *", "hash-based · one key per transaction", "E-SHRINCS WOTS+C, w = 16"),
     ("QVault", "hash-based · stateful (1,024 keys)", "QVault"),
     ("RivaLabs FORS+C", "hash-based · one key per transaction", "RivaLabs FORS+C"),
@@ -175,7 +177,7 @@ def main():
     draw(os.path.join(out, "bench.svg"), resolve(HASH, rows),
          "Gas to verify one hash-based signature on the EVM",
          f"Verification plus 16 gas per signature byte. One harness, same compiler settings and procedure for all, {date}.",
-         "Gas to verify one hash-based signature on the EVM, eight verifiers, ours in two parameter sets",
+         "Gas to verify one hash-based signature on the EVM, eight verifiers, ours with the tree the account uses and with a tree of 1,024 keys",
          180000, 30000)
     draw(os.path.join(out, "bench_pq.svg"), resolve(ALL, rows),
          "Gas to verify one post-quantum signature on the EVM, without precompiles",

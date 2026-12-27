@@ -32,6 +32,7 @@ The E-SHRINCS row was added on 2026-12-27.
 
 | Verifier | Kind | Signature | Verify | Verify + 16 gas per signature byte | Signature bytes at 64 gas |
 |---|---|---|---|---|---|
+| rolling-xmss `l1`, tree of 4, the account's | four keys per transaction | 572 B | 22,302 | 31,454 | 36,608 |
 | rolling-xmss `l1`, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 | 44,800 |
 | E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree | 546 B | 28,856 | 37,592 | 34,944 |
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
@@ -65,12 +66,13 @@ estimate the pure-EVM verification at about 40,000 gas with the signature's call
 the verifier written here measures 37,592 by the procedure of this page, the call included. Its chains
 are walked the way this repository walks its own, unrolled: with a plain loop it measured 43,408.
 
-Read its row with the same care as the last column asks. At 64 gas per byte its verification and its
-bytes come to 63,800, less than the 68,979 of this repository's `l1` row, because that row carries a
-tree of 1,024 keys and E-SHRINCS carries no tree. The account in this repository does not use such a
-tree either. The two are compared as accounts in the section below.
+This repository has three rows. The two with a tree of 1,024 keys stand next to the schemes that have
+such a tree, QVault and Quanta. The account does not use one: its tree has four keys, the first row, and
+that is the row to hold against E-SHRINCS and RivaLabs, which sign one transaction with one key. With the
+bytes at 16 gas it costs 31,454 and the E-SHRINCS verifier 37,592. At 64 gas per byte the two come to
+58,910 and 63,800. The two are compared as accounts in the section below.
 
-Both rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
+The rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
 procedures. To measure the `ef` row, switch the parameter set as the main README describes and run the
 harness again.
 

@@ -61,6 +61,7 @@ def both(name, suffix=""):
 
 QVAULT = "QVault"
 ESHRINCS = "E-SHRINCS WOTS+C, w = 16"
+ACCT = "rolling-xmss `l1`, tree of 4, the account's"
 ES_PACKED = "E-SHRINCS account, one slot: whole transaction gas"
 ES_SPEC = "E-SHRINCS account, commitment and nonce in two slots: whole transaction gas"
 
@@ -72,7 +73,9 @@ CLAIMS = [
     ("README.md", "| A user operation through ERC-4337", ["new:" + OPS, "new:" + OPS_ECDSA]),
     ("README.md", "| An EIP-8141 frame transaction", ["frames:call", "frames:leansphincs"]),
     ("README.md", "| Verification, next to other hash-based verifiers",
-     [f"bench:{L1}:with16", f"bench:{QVAULT}:with16", f"bench:{ESHRINCS}:with16"]),
+     [f"bench:{ACCT}:with16", f"bench:{L1}:with16", f"bench:{QVAULT}:with16", f"bench:{ESHRINCS}:with16"]),
+    ("README.md", "Verification alone is", [f"bench:{ACCT}:verify"]),
+    ("bench/README.md", "bytes at 16 gas it costs", [f"bench:{ACCT}:with16", f"bench:{ESHRINCS}:with16"]),
     ("README.md", "and put in a contract account of the same shape, costs", ["new-rivals:" + ES_PACKED]),
     ("README.md", "Amsterdam rules, against", ["new:" + EXECUTE, "old-rivals:" + ES_PACKED, "old:" + EXECUTE]),
     ("README.md", "key commitment cut to share a storage slot", ["new-rivals:" + ES_SPEC, "old-rivals:" + ES_SPEC]),
@@ -104,7 +107,7 @@ CLAIMS = [
     ("README.md", "which is its calldata floor", ["new:" + RECOVER]),
     ("README.md", "bytes and the cost", ["old-ef:" + FORS_SIG] + both(RECOVER, "-ef")),
     ("README.md", "It is the rare operation", ["old-s160:" + FORS_SIG] + both(RECOVER, "-s160")),
-    ("README.md", "Verification alone, in a tree of 1,024 keys", [f"bench:{L1}:verify", f"bench:{EF}:verify"]),
+    ("README.md", "In a tree of 1,024 keys it is", [f"bench:{L1}:verify", f"bench:{EF}:verify"]),
     ("README.md", "Falcon-512, verifies in", [f"bench:{FALCON}:verify"]),
     ("docs/ERC-DRAFT.md", "| direct call", ["old:" + SIG] + both(EXECUTE)),
     ("docs/ERC-DRAFT.md", "| user operation through EntryPoint", both(OPS)),
@@ -240,13 +243,14 @@ def main():
                 failures.append(f"{path}: the line with {anchor!r} should say {number} ({ref})")
 
     # Two ratios the first screen of the README states in words.
-    ours = bench[L1]["with16"]
-    for anchor, other, digits in (
-        ("| Verification, next to other hash-based verifiers", QVAULT, 1),
-        ("| Verification, next to other hash-based verifiers", ESHRINCS, 1),
-        ("| Verification, next to the fastest Solidity verifier of Falcon-512", FALCON, 0),
+    # QVault and Falcon are held against the row with a tree of 1,024 keys, E-SHRINCS, which has no tree,
+    # against the row with the tree the account uses.
+    for anchor, other, digits, ours in (
+        ("| Verification, next to other hash-based verifiers", QVAULT, 1, L1),
+        ("| Verification, next to other hash-based verifiers", ESHRINCS, 1, ACCT),
+        ("| Verification, next to the fastest Solidity verifier of Falcon-512", FALCON, 0, L1),
     ):
-        ratio = bench[other]["with16"] / ours
+        ratio = bench[other]["with16"] / bench[ours]["with16"]
         words = f"{ratio:.{digits}f} times"
         line = [text for text in read("README.md").splitlines() if anchor in text]
         if len(line) != 1 or words not in line[0]:

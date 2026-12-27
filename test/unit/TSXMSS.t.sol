@@ -64,8 +64,8 @@ contract TSXMSSTest is Recorded {
                 assertEq(leaf, uint32(vm.parseJsonUint(json, _key(i, "leaf"))));
             }
         }
-        assertEq(n, 15, "vectors not loaded");
-        assertEq(good, 8);
+        assertEq(n, 16, "vectors not loaded");
+        assertEq(good, 9);
     }
 
     /// Every single-bit flip anywhere in a valid signature must be rejected.

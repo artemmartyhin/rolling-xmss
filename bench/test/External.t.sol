@@ -15,6 +15,14 @@ contract OursVerifier {
     }
 }
 
+/// The same with the tree the account uses: four keys. A contract of its own, so that each of the two has
+/// one function and one tree height, as the other projects' verifiers do.
+contract OursAccountTreeVerifier {
+    function verify(bytes32 ps, bytes32 root, bytes32 m, bytes calldata sig) external pure returns (bool ok) {
+        (ok,) = TSXMSS.verify(ps, 2, root, m, sig);
+    }
+}
+
 /// Second way of measuring, for verifiers that are standalone contracts: gasleft() around a STATICCALL
 /// to an already-warm verifier. It includes the call itself and copying the signature into calldata,
 /// so it is a few thousand above the in-library figure of Bench.t.sol. Same procedure for everyone.
@@ -44,24 +52,34 @@ contract ExternalTest is Test {
         emit log_named_uint("  verify + signature calldata (16 gas/byte)", gasAvg + 16 * sigBytes);
     }
 
-    function test_ours_external() public {
+    /// Vector `i` of test/vectors/ts.json, checked by the verifier at `v`.
+    function _ours(string memory name, uint256 i, uint256 height, address v) internal {
         string memory json = vm.readFile("../test/vectors/ts.json");
-        bytes memory sig = vm.parseJsonBytes(json, ".[7].sigBytes");
-        address v = address(new OursVerifier());
+        string memory k = string.concat(".[", vm.toString(i), "].");
+        assertEq(vm.parseJsonUint(json, string.concat(k, "height")), height);
+        bytes memory sig = vm.parseJsonBytes(json, string.concat(k, "sigBytes"));
         (uint256 g, bytes memory ret) = c.measure(
             v,
-            abi.encodeCall(
-                OursVerifier.verify,
-                (
-                    bytes32(vm.parseJsonBytes(json, ".[7].pubSeed")),
-                    bytes32(vm.parseJsonBytes(json, ".[7].root")),
-                    vm.parseJsonBytes32(json, ".[7].msg"),
-                    sig
-                )
+            abi.encodeWithSelector(
+                OursVerifier.verify.selector,
+                bytes32(vm.parseJsonBytes(json, string.concat(k, "pubSeed"))),
+                bytes32(vm.parseJsonBytes(json, string.concat(k, "root"))),
+                vm.parseJsonBytes32(json, string.concat(k, "msg")),
+                sig
             )
         );
         assertTrue(abi.decode(ret, (bool)));
-        _line("ours TS-XMSS h=10", sig.length, g);
+        _line(name, sig.length, g);
+    }
+
+    /// A tree of 1,024 keys, the size every scheme with a tree is measured at on this page.
+    function test_ours_external() public {
+        _ours("ours TS-XMSS h=10", 7, 10, address(new OursVerifier()));
+    }
+
+    /// The tree the account uses: four keys, one transaction.
+    function test_ours_external_account_tree() public {
+        _ours("ours TS-XMSS h=2, the account's tree", 15, 2, address(new OursAccountTreeVerifier()));
     }
 
     function _leanSphincs(string memory name, address v, string memory file) internal {

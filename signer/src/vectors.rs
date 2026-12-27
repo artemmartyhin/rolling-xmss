@@ -71,7 +71,7 @@ pub(crate) fn ts_vectors(out: &str) {
         );
     }
     {
-        // a taller tree, the size the account uses
+        // a taller tree, the size the comparison in bench/ uses for every scheme that has a tree
         let r10 = ts::root(&sk, &ps, 10, 0);
         let msg = det("ts-msg", 777);
         push(
@@ -142,6 +142,12 @@ pub(crate) fn ts_vectors(out: &str) {
         let mut sig = good.clone();
         sig.truncate(sig.len() - ts::N);
         push("bad_length", h, roots[0], 3, msg3, sig, false);
+    }
+    {
+        // the tree the account uses: four leaves. Appended last so that the vectors above keep their places.
+        let r2 = ts::root(&sk, &ps, 2, 0);
+        let msg = det("ts-msg", 2);
+        push("ok_h2_leaf2", 2, r2, 2, msg, ts::sign(&sk, &ps, 2, 2, &msg), true);
     }
     std::fs::write(format!("{out}/ts.json"), serde_json::to_string_pretty(&v).unwrap()).unwrap();
     eprintln!("wrote {out}/ts.json ({} vectors, profile {})", v.len(), ts::PROFILE);

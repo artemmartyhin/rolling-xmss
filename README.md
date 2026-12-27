@@ -20,7 +20,7 @@ every transaction is signed by a tiny XMSS tree of its own.
 | A user operation through ERC-4337 | 135,899 gas, where the leanest ECDSA account pays 93,357 |
 | An EIP-8141 frame transaction | 70,722 gas, where the post-quantum scheme the EIP builds in pays 513,009 |
 | With every size at 160 bits, [the level proposed for all of Ethereum](https://ethereum-magicians.org/t/30775) | an 872-byte signature, 86,936 gas for a whole transaction (parameter set `s160`) |
-| Verification, next to other hash-based verifiers | 35,379 gas with the signature bytes; the closest verifier its authors publish costs 1.7 times as much (61,415), and the one of E-SHRINCS, written here from its specification, 1.1 times (37,592) |
+| Verification, next to other hash-based verifiers | the account's 572-byte signature: 31,454 gas with its bytes, where the one-key signature of E-SHRINCS, verified by code written here from its specification, costs 1.2 times as much (37,592). With a tree of 1,024 keys: 35,379, where the closest such verifier costs 1.7 times as much (61,415) |
 | Verification, next to the fastest Solidity verifier of Falcon-512 | 10 times cheaper |
 | On chain | [an account on Sepolia](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2) that has run every path: creation, user operations, a direct call, a recovery |
 
@@ -212,9 +212,12 @@ key generation. This is an estimate from hash counts, not a measurement on a dev
 
 ### Against other verifiers
 
-Verification alone, in a tree of 1,024 keys, is 24,179 gas (26,498 with `ef`). A comparison with other
-hash-based verifiers, all measured in one harness, is in [bench/](bench/README.md). This repository appears twice: with the default
-128-bit hash values, the length most of the other projects use, and with the 208-bit values of `ef`.
+Verification alone is 22,302 gas for the account's own signature, a tree of four keys.
+In a tree of 1,024 keys it is 24,179 gas (26,498 with `ef`). A comparison with other
+hash-based verifiers, all measured in one harness, is in [bench/](bench/README.md). This repository
+appears three times. The first row is the signature the account sends: 572 bytes, four keys per
+transaction. The other two put the same verifier under a tree of 1,024 keys, the size QVault and Quanta
+use, with the default 128-bit hash values and with the 208-bit values of `ef`.
 
 ![Gas to verify one hash-based signature on the EVM](docs/img/bench.png)
 
