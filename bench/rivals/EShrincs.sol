@@ -8,7 +8,7 @@ pragma solidity ^0.8.28;
 /// @dev Not the authors' code. They publish a client patch and two wallet patches and no contract, so this
 ///      is the pure-EVM form their section 4.5 estimates at about 40,000 gas. It has not been run against
 ///      their test vectors: the test next to it checks it against a signer written plainly from the same
-///      text. The hot loop is written the way this repository writes its own.
+///      text. The chains are walked the way this repository walks its own: unrolled, with no loop per step.
 library EShrincsWotsC {
     uint256 internal constant SIG_LEN = 546;
 
@@ -27,6 +27,93 @@ library EShrincsWotsC {
     {
         if (sig.length != SIG_LEN) return 0;
         assembly ("memory-safe") {
+            /// Finish the 32 chains and write their tops at `out`. `a` holds one chain step:
+            /// pk_seed (16) || leaf (60) || type || i || j || value, 95 bytes. A chain has r = 15 - d steps
+            /// left; r is split into its bits and each bit runs a straight-line block of 8, 4, 2 or 1 steps,
+            /// as this repository's own verifier does, so that no step pays for a comparison and two jumps.
+            function walk(a, dg, src, out) {
+                let jp := add(a, 78)
+                let vp := add(a, 79)
+                for { let i := 0 } lt(i, 32) { i := add(i, 1) } {
+                    let d := shr(252, dg) // next digit: the top four bits of what is left of the digest
+                    dg := shl(4, dg)
+                    mstore8(add(a, 77), i)
+                    let x := calldataload(src)
+                    let r := sub(15, d)
+                    if and(r, 8) {
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                    }
+                    if and(r, 4) {
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                    }
+                    if and(r, 2) {
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                    }
+                    if and(r, 1) {
+                        mstore8(jp, d)
+                        mstore(vp, x)
+                        x := keccak256(a, 95)
+                        d := add(d, 1)
+                    }
+                    mstore(out, x)
+                    out := add(out, 16)
+                    src := add(src, 16)
+                }
+            }
+
             // Three buffers past the free memory pointer, used and dropped:
             //   a        pk_seed (16) || leaf (60) || type || i || j || value         one chain step, 95 bytes
             //   a + 160  the message hash, then the final commitment
@@ -69,16 +156,7 @@ library EShrincsWotsC {
 
             if eq(t, 240) {
                 mstore8(add(a, 76), 16) // SF_WOTS_C_HASH
-                for { let i := 0 } lt(i, 32) { i := add(i, 1) } {
-                    let v := calldataload(add(sig.offset, add(34, shl(4, i))))
-                    mstore8(add(a, 77), i)
-                    for { let j := and(shr(sub(252, shl(2, i)), h), 15) } lt(j, 15) { j := add(j, 1) } {
-                        mstore8(add(a, 78), j)
-                        mstore(add(a, 79), v)
-                        v := keccak256(a, 95)
-                    }
-                    mstore(add(a, add(399, shl(4, i))), v)
-                }
+                walk(a, h, add(sig.offset, 34), add(a, 399))
 
                 // pk = keccak256("ESHRINCS_WOTS_PK_V1" || leaf || pk_seed || root[0:16])
                 mstore(add(a, 160), "ESHRINCS_WOTS_PK_V1")

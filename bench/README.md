@@ -33,7 +33,7 @@ The E-SHRINCS row was added on 2026-12-27.
 | Verifier | Kind | Signature | Verify | Verify + 16 gas per signature byte | Signature bytes at 64 gas |
 |---|---|---|---|---|---|
 | rolling-xmss `l1`, tree of 1,024 | stateful | 700 B | 24,179 | 35,379 | 44,800 |
-| E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree; verifier written here | 546 B | 34,672 | 43,408 | 34,944 |
+| E-SHRINCS WOTS+C, w = 16 | one key per transaction, no tree; verifier written here | 546 B | 28,856 | 37,592 | 34,944 |
 | rolling-xmss `ef`, tree of 1,024 | stateful | 1,198 B | 26,498 | 45,666 | 76,672 |
 | QVault | stateful | 916 B | 46,759 | 61,415 | 58,624 |
 | RivaLabs FORS+C | one key per transaction | 2,448 B | 33,124 | 72,292 | 156,672 |
@@ -60,7 +60,13 @@ which no branch holds any more.
 [E-SHRINCS](https://ethereum-magicians.org/t/30740) is the proposal closest to this repository's
 account, and it has its own section [below](#the-closest-design-as-a-whole-transaction). Its authors
 estimate the pure-EVM verification at about 40,000 gas with the signature's calldata at 16 gas per byte;
-the verifier written here measures 43,408 by the procedure of this page, the call included.
+the verifier written here measures 37,592 by the procedure of this page, the call included. Its chains
+are walked the way this repository walks its own, unrolled: with a plain loop it measured 43,408.
+
+Read its row with the same care as the last column asks. At 64 gas per byte its verification and its
+bytes come to 63,800, less than the 68,979 of this repository's `l1` row, because that row carries a
+tree of 1,024 keys and E-SHRINCS carries no tree. The account in this repository does not use such a
+tree either. The two are compared as accounts in the section below.
 
 Both rows of this repository are the external-call figure of `test/External.t.sol`, the higher of its two
 procedures. To measure the `ef` row, switch the parameter set as the main README describes and run the
@@ -96,8 +102,8 @@ So what does its everyday signature cost as a contract, the form that works toda
 | Account | Signature | Rules before Amsterdam | Amsterdam rules |
 |---|---|---|---|
 | rolling-xmss, four keys per transaction | 572 B | 67,379 | 69,879 |
-| E-SHRINCS's key, commitment cut to 24 bytes to share a slot with the nonce | 546 B | 82,068 | 84,568 |
-| E-SHRINCS's key, 32-byte commitment as specified, nonce in a slot of its own | 546 B | 87,177 | 97,777 |
+| E-SHRINCS's key, commitment cut to 24 bytes to share a slot with the nonce | 546 B | 73,694 | 76,194 |
+| E-SHRINCS's key, 32-byte commitment as specified, nonce in a slot of its own | 546 B | 78,803 | 89,403 |
 
 The account around the key is this repository's, with the same arguments and the same event as
 `RollingAccount.execute`, and nothing the measured call does not need: no stateless fallback, no batch,

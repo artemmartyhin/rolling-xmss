@@ -1,6 +1,6 @@
 {
   "E-SHRINCS account, commitment and nonce in two slots: signature bytes": "546",
-  "E-SHRINCS account, commitment and nonce in two slots: whole transaction gas": "97777",
+  "E-SHRINCS account, commitment and nonce in two slots: whole transaction gas": "89403",
   "E-SHRINCS account, one slot: signature bytes": "546",
-  "E-SHRINCS account, one slot: whole transaction gas": "84568"
+  "E-SHRINCS account, one slot: whole transaction gas": "76194"
 }

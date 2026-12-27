@@ -26,9 +26,9 @@
 <text x="376.9" y="146.0" font-size="14" font-weight="600" fill="#191919">35,379</text>
 <text x="318" y="186.0" font-size="14" font-weight="400" fill="#191919" text-anchor="end">E-SHRINCS WOTS+C</text>
 <text x="318" y="202.0" font-size="12" fill="#666666" text-anchor="end">hash-based · verifier written here · 546-byte signature</text>
-<rect x="330" y="177.0" width="37.1" height="20" fill="#257de0"><title>E-SHRINCS WOTS+C: verification 34,672 gas</title></rect>
-<path d="M369.1,177.0 h4.6 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-4.6 z" fill="#f47230"><title>E-SHRINCS WOTS+C: signature 546 bytes, 8,736 gas</title></path>
-<text x="385.7" y="192.0" font-size="14" font-weight="400" fill="#191919">43,408</text>
+<rect x="330" y="177.0" width="30.7" height="20" fill="#257de0"><title>E-SHRINCS WOTS+C: verification 28,856 gas</title></rect>
+<path d="M362.7,177.0 h4.6 a4,4 0 0 1 4,4 v12 a4,4 0 0 1 -4,4 h-4.6 z" fill="#f47230"><title>E-SHRINCS WOTS+C: signature 546 bytes, 8,736 gas</title></path>
+<text x="379.4" y="192.0" font-size="14" font-weight="400" fill="#191919">37,592</text>
 <text x="318" y="232.0" font-size="14" font-weight="600" fill="#191919" text-anchor="end">rolling-xmss</text>
 <text x="318" y="248.0" font-size="12" fill="#666666" text-anchor="end">hash-based · 208-bit hashes · 1,198-byte signature</text>
 <rect x="330" y="223.0" width="28.1" height="20" fill="#257de0"><title>rolling-xmss: verification 26,498 gas</title></rect>
