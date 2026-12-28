@@ -67,7 +67,7 @@ async function refresh() {
   waiting = status.restored && status.nonce === state.nonce
   $('keys').textContent = waiting
     ? `Waiting for transaction ${state.nonce + 1n}`
-    : `${status.capacity - used} of ${status.capacity} unused`
+    : `Transaction ${state.nonce}: ${status.capacity - used} of ${status.capacity} unused`
   // One cell per key: struck when it has signed, marked when it is the one the next signature takes.
   $('cells').replaceChildren(
     ...Array.from({ length: status.capacity }, (_, i) =>
@@ -197,6 +197,9 @@ function describe(step: Step) {
           (step.deploys ? '. This first transaction also creates the account.' : '.'),
       )
     case 'signed':
+      // The key is spent from this moment, whatever happens to the transaction: show it struck now,
+      // while the block is awaited. Once the transaction lands these keys are gone with their tree.
+      refresh().catch(() => undefined)
       return line(
         'Sign',
         `${step.signatureBytes} bytes in ${step.milliseconds} ms, with one-time key ${step.keyNumber} of transaction ${step.transactionNumber}. ` +
@@ -214,7 +217,11 @@ function describe(step: Step) {
         explorer('tx', step.transactionHash),
       )
     case 'rolled':
-      return line('Roll', `The account now holds the key of transaction ${step.transactionNumber}: ${step.key.slice(0, 2 + 2 * core.hashLen)}.`)
+      return line(
+        'Roll',
+        `The account now holds the key of transaction ${step.transactionNumber}: ${step.key.slice(0, 2 + 2 * core.hashLen)}. ` +
+          `That transaction has ${1 << (wallet?.height ?? 2)} fresh one-time keys of its own. The ones above are gone with their tree.`,
+      )
   }
 }
 
