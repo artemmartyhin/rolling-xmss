@@ -253,6 +253,16 @@ dt {
 .notice p {
   max-width: 44rem;
 }
+.steps {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 44rem;
+  padding-left: 1.4rem;
+}
+.steps li::marker {
+  color: var(--mute);
+  font: 0.75rem var(--mono);
+}
 .calls {
   display: grid;
   gap: 1rem;

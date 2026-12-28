@@ -85,13 +85,25 @@
               <dd><span id="deployed">…</span><small id="deployed-note"></small></dd>
             </div>
           </dl>
-          <p id="fund" class="hint" hidden>
-            The account pays for its own transactions, so it needs a little Sepolia ETH: 0.001 is plenty.
-            Send it to the address above from any wallet, or from a faucet:
-            <a href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noopener">Google Cloud</a>,
-            <a href="https://sepolia-faucet.pk910.de" target="_blank" rel="noopener">pk910</a>,
-            <a href="https://www.alchemy.com/faucets/ethereum-sepolia" target="_blank" rel="noopener">Alchemy</a>.
-          </p>
+          <div id="fund" class="notice" hidden>
+            <div class="stack">
+              <p>
+                <strong>The account is empty.</strong> It pays for its own transactions, so it needs a
+                little Sepolia ETH before the first one: 0.001 is plenty.
+              </p>
+              <ol class="steps">
+                <li>Copy the address above.</li>
+                <li>
+                  Paste it into a faucet:
+                  <a href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noopener">Google Cloud</a>,
+                  <a href="https://sepolia-faucet.pk910.de" target="_blank" rel="noopener">pk910</a> or
+                  <a href="https://www.alchemy.com/faucets/ethereum-sepolia" target="_blank" rel="noopener">Alchemy</a>.
+                  Or send it from any wallet that holds Sepolia ETH.
+                </li>
+                <li>Leave this page open. It checks the balance every few seconds and shows it when it arrives.</li>
+              </ol>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -151,6 +163,9 @@
             </label>
             <div class="wide"><button id="send-button" class="primary">Sign and send</button></div>
           </form>
+          <p id="send-empty" class="hint" hidden>
+            The account is empty, so there is nothing to pay for a transaction with. See Account above.
+          </p>
           <p id="send-wait" class="hint" hidden>
             The wallet was restored and cannot sign for this transaction number. See One-time keys above.
           </p>

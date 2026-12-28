@@ -42,6 +42,7 @@ let wallet: Wallet | undefined
 let account: RollingAccount | undefined
 let busy = false
 let waiting = false
+let empty = false
 
 async function refresh() {
   if (!account || !wallet) return
@@ -79,9 +80,17 @@ async function refresh() {
   if (!waiting) show('recovery', false)
   $('restored-nonce').textContent = state.nonce.toString()
   $('restored-next').textContent = (state.nonce + 1n).toString()
-  $<HTMLButtonElement>('send-button').disabled = busy || waiting
-  show('fund', balance === 0n)
+  empty = balance === 0n
+  $<HTMLButtonElement>('send-button').disabled = busy || waiting || empty
+  show('fund', empty)
+  show('send-empty', empty && !waiting)
 }
+
+// While the account is empty the page looks for the funds itself, so that nobody has to guess when
+// to press Refresh. It stops as soon as something has arrived, and does nothing in a hidden tab.
+setInterval(() => {
+  if (empty && !busy && document.visibilityState === 'visible') refresh().catch(() => undefined)
+}, 8000)
 
 /** A button that puts `text` on the clipboard and says so for a moment. */
 function copyButton(label: string, text: string) {
@@ -235,7 +244,7 @@ async function onSend(event: Event) {
     line('Stop', 'Nothing more was sent. The reason is in the message below.', 'bad')
   } finally {
     busy = false
-    $<HTMLButtonElement>('send-button').disabled = waiting
+    $<HTMLButtonElement>('send-button').disabled = waiting || empty
     await refresh().catch(fail)
   }
 }
