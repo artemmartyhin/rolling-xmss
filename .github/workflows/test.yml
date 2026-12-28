@@ -153,6 +153,31 @@ jobs:
           npm test
           npm run build
 
+      - name: Keep the built page for publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  # The page that is served is the one built above, from this commit, and only if every job passed.
+  pages:
+    name: Publish the wallet page
+    needs: [test, sets, web, frames]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
   frames:
     name: EIP-8141 frame transactions on the executable specification
     runs-on: ubuntu-latest
