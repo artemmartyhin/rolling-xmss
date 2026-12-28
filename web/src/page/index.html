@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- The page runs its own script and its own WebAssembly module, and talks to one Sepolia node and
+         two bundlers. Anything else is refused by the browser. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://ethereum-sepolia-rpc.publicnode.com https://public.pimlico.io https://api.candide.dev; base-uri 'none'; form-action 'none'"
+    />
+    <title>rolling-xmss wallet · Sepolia</title>
+    <meta name="description" content="A post-quantum Ethereum account in a browser tab: hash-based one-time keys, 572-byte signatures, on Sepolia." />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>rolling-xmss</h1>
+      <p class="lede">
+        A post-quantum Ethereum account in a browser tab. Every transaction is signed by a hash-based
+        one-time key and installs the key of the next one. No elliptic curve is involved anywhere.
+      </p>
+      <p class="warn">
+        Sepolia test network only. The seeds are kept in this browser without a password, and the
+        contracts are not audited. Do not send anything of value.
+      </p>
+    </header>
+
+    <main>
+      <section id="loading" class="card"><p>Loading the signer…</p></section>
+
+      <section id="create" class="card" hidden>
+        <h2>1. Make a wallet</h2>
+        <p>
+          Two random seeds are drawn in this tab and stored in this browser. The account's address
+          follows from them; nothing is sent anywhere.
+        </p>
+        <button id="create-button" class="primary">Create wallet</button>
+      </section>
+
+      <section id="account" class="card" hidden>
+        <h2>Account</h2>
+        <dl>
+          <dt>Address</dt>
+          <dd><a id="address" target="_blank" rel="noopener"></a> <button id="copy" class="small">copy</button></dd>
+          <dt>Balance</dt>
+          <dd><span id="balance">…</span> <button id="refresh" class="small">refresh</button></dd>
+          <dt>Deposit for gas</dt>
+          <dd id="deposit">…</dd>
+          <dt>On chain</dt>
+          <dd id="deployed">…</dd>
+          <dt>Transaction number</dt>
+          <dd id="nonce">…</dd>
+          <dt>Key in force</dt>
+          <dd><code id="key">…</code></dd>
+          <dt>One-time keys for this transaction</dt>
+          <dd id="keys">…</dd>
+        </dl>
+        <p id="fund" class="hint" hidden>
+          The account pays for its own transactions, so it needs a little Sepolia ETH: 0.001 is plenty.
+          Send it to the address above from any wallet, or from a faucet:
+          <a href="https://cloud.google.com/application/web3/faucet/ethereum/sepolia" target="_blank" rel="noopener">Google Cloud</a>,
+          <a href="https://sepolia-faucet.pk910.de" target="_blank" rel="noopener">pk910</a>,
+          <a href="https://www.alchemy.com/faucets/ethereum-sepolia" target="_blank" rel="noopener">Alchemy</a>.
+        </p>
+      </section>
+
+      <section id="send" class="card" hidden>
+        <h2>Send a transaction</h2>
+        <form id="send-form">
+          <label>To <input id="to" spellcheck="false" autocomplete="off" placeholder="0x… (empty: the account calls itself)" /></label>
+          <label>Amount, ETH <input id="amount" inputmode="decimal" value="0" /></label>
+          <label>Bundler
+            <select id="bundler">
+              <option value="pimlico">Pimlico (public endpoint)</option>
+              <option value="candide">Candide (public endpoint)</option>
+            </select>
+          </label>
+          <button id="send-button" class="primary">Sign and send</button>
+        </form>
+        <ol id="log" class="log"></ol>
+      </section>
+
+      <section id="details" class="card" hidden>
+        <h2>What the account is made of</h2>
+        <dl>
+          <dt>Parameter set</dt>
+          <dd><code id="profile"></code></dd>
+          <dt>Signature</dt>
+          <dd id="sig-size"></dd>
+          <dt>Public seed</dt>
+          <dd><code id="pub-seed"></code></dd>
+          <dt>Recovery key</dt>
+          <dd><code id="recovery-key"></code></dd>
+          <dt>Factory</dt>
+          <dd><a id="factory" target="_blank" rel="noopener"></a></dd>
+          <dt>EntryPoint</dt>
+          <dd><a id="entry-point" target="_blank" rel="noopener"></a></dd>
+        </dl>
+        <p class="hint">
+          The signer is the Rust signer of the repository, compiled to WebAssembly. The record of which
+          one-time key has signed what is written to IndexedDB, and confirmed written, before a signature
+          is made; a lock shared by all tabs keeps two of them from using one key.
+          <a href="https://github.com/artemmartyhin/rolling-xmss" target="_blank" rel="noopener">Source and measurements</a>.
+        </p>
+        <details>
+          <summary>Backup and removal</summary>
+          <p class="hint">
+            The backup holds both seeds in the clear. A copy of it used elsewhere can sign a different
+            message with a key this tab has already used, which is the one thing a one-time key must
+            never do: keep it for restoring a lost wallet, not for running two.
+          </p>
+          <button id="backup" class="small">Download backup</button>
+          <button id="erase" class="small danger">Erase this wallet</button>
+        </details>
+      </section>
+
+      <p id="error" class="error" hidden></p>
+    </main>
+
+    <footer>
+      <a href="https://github.com/artemmartyhin/rolling-xmss" target="_blank" rel="noopener">github.com/artemmartyhin/rolling-xmss</a>
+    </footer>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

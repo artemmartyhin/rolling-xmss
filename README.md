@@ -156,7 +156,10 @@ account is `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`: 154,516, 93,080 and 369
 The current code, with the gas floor, went to Sepolia on 2026-12-26 (factory
 `0xb05532a7804a8cdc18d187d6cd5df76865c0fff0`). There a call signed with a floor of 1,000,000 gas reverted
 when it was relayed with 300,000 and landed, with the same signature, when it was relayed with 1,300,000.
-Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
+On 2026-12-28 a wallet in a browser tab ([`web/`](web)) made a new account behind the factory
+`0xa7963771151149b59b2712caa0ee4fe2719305b4` and sent its operations through the public endpoints of two
+bundlers, Pimlico and Candide: 657,252 gas for the first one, which creates the account, and 125,387 for
+a steady-state one. Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).
 
 ### As an EIP-8141 frame transaction
 
@@ -258,6 +261,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `test/formal/`, `docs/FORMAL.md`, `tools/formal.py` | 13 properties of the account's logic, proved symbolically for every answer a signature verifier could give, and a mutation run that checks the properties notice 18 planted bugs |
 | `tools/ref_verify.py` | a second verifier written from the specification alone, with its own Keccak-256, run against the signer's vectors |
 | `tools/bundler_op.py` | sends a user operation of a deployed account through a public ERC-4337 bundler |
+| `web/` | the wallet in a browser: the signer's own code compiled to WebAssembly, the one-time-key rules on IndexedDB, the account as a [viem](https://viem.sh) smart account, and a page that sends its transactions through a public bundler on Sepolia |
 | `test/unit/` | tests of the verifier and the accounts; `test/vectors/` holds the signer's vectors |
 | `test/integration/` | the ERC-4337 account driven by the EntryPoint's mainnet bytecode (`test/fixtures/`) |
 | `bench/` | one harness for comparing verifiers |
@@ -315,7 +319,9 @@ are in [audits/](audits/README.md). They predate the frame-transaction account a
 * The signer's wallet is a command-line tool, not a product. It seals the secret under a password, signs
   its state so that an edited file is refused, locks the file while signing, reports when the account
   moved without it, and can be split so that two devices never share a one-time key. What it cannot
-  do is in the item on stateful signing below. There is no hardware signer.
+  do is in the item on stateful signing below. There is no hardware signer. The wallet in a browser
+  ([`web/`](web)) is for the test network only: it keeps its seeds in the browser's storage without a
+  password.
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where
   two public bundlers accepted and included the account's operations
   ([docs/TESTNET.md](docs/TESTNET.md)). The validation rules of ERC-7562 are followed by construction

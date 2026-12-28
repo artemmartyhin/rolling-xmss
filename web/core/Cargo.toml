@@ -1,0 +1,19 @@
+[package]
+name = "rolling-xmss-core"
+version = "0.1.0"
+edition = "2021"
+description = "The signing code of signer/, built for a browser: no files, no randomness, no state"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sha3 = { version = "0.10", default-features = false }
+
+[profile.release]
+# Leaf and tree indices decide which one-time key signs: an overflow must stop the signer, not wrap.
+overflow-checks = true
+opt-level = 3
+lto = true
+panic = "abort"
+strip = true

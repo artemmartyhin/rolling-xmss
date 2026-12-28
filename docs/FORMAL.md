@@ -5,7 +5,7 @@
 fuzzer does, but for every value of the arguments at once, by handing the path conditions to an SMT solver.
 
     python tools/formal.py            # the 13 properties, about half a minute
-    python tools/formal.py mutants    # break the account 18 ways; every break must be caught
+    python tools/formal.py mutants    # break the account 20 ways; every break must be caught
 
 ## The method
 
@@ -56,7 +56,7 @@ entry point cannot appear without a decision about how it is checked. CI runs it
 ## Are the properties strong enough to notice a bug?
 
 A proof that passes says little if the property is weak. `python tools/formal.py mutants` changes one line of
-the account at a time, 18 times, and requires at least one property to fail each time:
+the account at a time, 20 times, and requires at least one property to fail each time:
 
 | The account is changed so that... | Caught by |
 |---|---|
@@ -76,10 +76,12 @@ the account at a time, 18 times, and requires at least one property to fail each
 | anyone can run the second half of a batch | `check_run_batch_only_self` |
 | a batch is no longer all or nothing | `check_failed_batch_moves_nothing_but_the_key` |
 | validation succeeds on a rejected signature | `check_validate_rolls_iff_accepted` |
+| validation succeeds on a rejected signature, after paying the prefund | `check_validate_rolls_iff_accepted` |
+| a rejected signature keeps the prefund, so that a bundler cannot estimate a new account | `check_validate_rolls_iff_accepted`, `check_validate_rejects_a_short_signature_field` |
 | anyone can act as the EntryPoint | `check_only_the_entry_point` |
 | the next key of a user operation is not covered by the signature | `check_validate_rolls_iff_accepted` |
 
-18 of 18 are caught. The first version of the properties caught 11 of 13: the two that survived removed the
+20 of 20 are caught. The first version of the properties caught 11 of 13: the two that survived removed the
 next key and the transaction number from the signed message, and the property compared the message with
 the account's own digest function, that is, with itself. The properties now build the expected message
 independently. That is the reason this run exists.

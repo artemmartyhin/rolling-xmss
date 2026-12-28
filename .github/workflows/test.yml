@@ -117,6 +117,42 @@ jobs:
           python3 tools/ref_verify.py
           python3 tools/ref_verify.py fuzz 300 7
 
+  web:
+    name: The wallet in a browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build the command line signer the tests compare against
+        working-directory: signer
+        run: cargo build --release
+
+      - name: The signing code for the browser, linted, tested natively and built as WebAssembly
+        working-directory: web/core
+        run: |
+          cargo fmt --check
+          cargo clippy --release -- -D warnings
+          cargo test --release
+          cargo build --release --target wasm32-unknown-unknown
+
+      - name: Types, the module against the signer, the wallet's rules, and the page
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm test
+          npm run build
+
   frames:
     name: EIP-8141 frame transactions on the executable specification
     runs-on: ubuntu-latest

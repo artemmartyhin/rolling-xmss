@@ -1,0 +1,21 @@
+{
+  "name": "rolling-xmss-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "rolling-xmss in a browser: the signer as WebAssembly, an ERC-4337 account for viem, and a page",
+  "scripts": {
+    "core": "cargo build --manifest-path core/Cargo.toml --release --target wasm32-unknown-unknown",
+    "check": "tsc --noEmit",
+    "test": "node build.mjs test && node --test build/test/",
+    "build": "node build.mjs page"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.6.0"
+  }
+}

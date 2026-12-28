@@ -72,8 +72,58 @@ bundlers refused to estimate the first operation of a new account: "AA21 didn't 
 estimates with a placeholder signature, the EntryPoint checks the prefund before it looks at the verdict,
 and the account returned its verdict on a wrong signature without paying. With the simulation told that
 the account had a deposit, both estimated it, so nothing else stood in the way. The account now pays its
-prefund in both cases, as the reference accounts do. The factories listed on this page were deployed
-before that change.
+prefund in both cases, as the reference accounts do. The factories in the other sections of this page
+were deployed before that change; the next section is the run with it.
+
+### From a browser tab, 2026-12-28 (`l1`)
+
+The code of commit `bd5a699`, which pays the prefund on a wrong signature too, behind a new factory. Two
+new accounts sent their operations with the wallet of [`web/`](../web): one from a terminal
+(`web/scripts/sepolia.ts`), one from the page open in Chrome, where the seeds were made in the tab and
+the signatures by the WebAssembly module. Neither account had a deposit in the EntryPoint. Both public
+bundlers estimated their first operations with no help, and included them.
+
+| | Address or transaction | Gas |
+|---|---|---|
+| Factory | `0xa7963771151149b59b2712caa0ee4fe2719305b4` | 15,045,817 to deploy (`0x3c1df60a331547288f48aaa17c746592b1d852c8a8b0393ba793c2a6df8acb5b`) |
+| Implementation behind the clones | `0x863b5B41EC3B2670E4f7fC3DF5744d05aDD5708b` | included above |
+| Account of the terminal wallet | `0x68045B7e705E11364111F1e56e2fdA4a9BE297E5` | |
+| Account of the wallet in the browser | `0xFc7A89fA8CE860f820280fE676c629ACE691a839` | |
+
+Every operation below is one bundle transaction, sent by the bundler's own key. Unless the row says
+otherwise it is an empty call from the account to itself with a 572-byte signature.
+
+| Account | Operation | Bundler | Bundle transaction | Gas of the bundle | Gas charged to the operation |
+|---|---|---|---|---|---|
+| terminal | first, creates the account | Pimlico | `0x0b0f9434e8ad99739da8654e6e81ee2443d9bf063bf886ab05fefc55b46875de` | 657,264 | 669,857 |
+| terminal | sends 0.0002 ETH to the address of the browser's account, which holds nothing yet | Candide | `0x5d91a20a2cfd93bc8314aba501fff4aeb5e382dfc2e293f81ce9e1a8881b5520` | 418,655 | 446,955 |
+| browser | first, creates the account | Pimlico | `0x45baa3f3040fcfff144c578c2adc7581b2786dddab862318c931f6d2e3c35694` | 657,252 | 669,870 |
+| browser | second | Candide | `0xe0114113c45873419f7b9d6991dbf09dfe49c149c5fbe2bfb8246b9d433c7465` | 223,295 | 271,195 |
+| browser | third | Pimlico | `0xa5e55008501ec1d7751d2e5169743fcded48be3d21611710b2f1f0e23aae973c` | 234,379 | 286,537 |
+| terminal | first with the EntryPoint nonce key 0 | Candide | `0x5600bad17a7f2aa71c961f4a877fe92088167ba474e1fc044a94b598a1fbdf13` | 223,259 | 271,195 |
+| terminal | second with key 0 | Pimlico | `0x514ace4bc3c4783c6f1a34e47d678ca1e57e703ee041b68398c7d973380a863a` | 125,387 | 177,605 |
+| browser | first with key 0 | Candide | `0x5dc72d15cc72f98f8c82fb2f2000784ed2d675d6f1cafb3111e92ff005aadea4` | 223,259 | 271,195 |
+| browser | second with key 0 | Pimlico | `0xc4ffb57907a92e554025ea1ded26325fb9799346be43e665c19113cfef109a09` | 136,387 | 188,617 |
+
+After every operation the account's key was the root the wallet computes for the next tree, and its
+transaction number had grown by one. Each operation took the first of the four keys of its tree: nothing
+had to be signed twice.
+
+What the run showed beyond "it works":
+
+* **A first operation that creates the account costs 657,000 gas**, and almost all of it is the price the
+  Amsterdam rules put on new state: the clone, its storage, its deposit. It is paid once per account.
+* **The steady state is 125,387 gas**, the figure of 2026-12-23 above to within the bytes of the
+  signature. In the last row the account also topped up its deposit in the EntryPoint, a call with value:
+  11,000 gas more.
+* **A wallet library can make every operation 98,000 gas dearer without anyone noticing.** The rows at
+  223,000 and 234,000 are steady-state operations. viem, by default, takes a new nonce key from the clock
+  for each operation, so that operations of one account can go out in parallel. In the EntryPoint a new
+  key is a new storage slot, and the account pays for it. This account's one-time keys come strictly in
+  order, so it has no use for parallel operations: `toRollingAccount` now always uses key 0, and the
+  second operation with it is the cheap one.
+* **An account that holds nothing cannot be estimated at all.** The EntryPoint stops where the account
+  should pay its prefund. The wallet checks the balance first and says so in plain words.
 
 ### Conservative parameter set `ef` (26-byte hash values)
 
