@@ -46,6 +46,15 @@
             Two random seeds are drawn in this tab and stored in this browser. The account's address
             follows from them; nothing is sent anywhere.
           </p>
+          <div class="actions">
+            <label class="plain file" for="restore-file">Restore from a backup file
+              <input id="restore-file" type="file" accept="application/json,.json" />
+            </label>
+          </div>
+          <p class="hint">
+            A backup cannot say which one-time keys signed after it was made. A restored wallet treats
+            the keys of the transaction in hand as spent and signs again from the next transaction.
+          </p>
         </div>
       </section>
 
@@ -93,11 +102,30 @@
             <div id="cells" class="cells" aria-hidden="true"></div>
             <p id="keys" class="keys-count">…</p>
           </div>
-          <p class="hint">
+          <p id="keys-hint" class="hint">
             These are the keys of transaction <span id="keys-nonce">…</span>. One signs it. The others
             are for signing it again with other fees. When the transaction lands, the account holds the
             key of the next one and these are gone with their tree.
           </p>
+          <div id="restored" class="notice" hidden>
+            <div class="stack">
+              <p>
+                <strong>This wallet was restored from a backup.</strong> Any key of transaction
+                <span id="restored-nonce">…</span> may have signed before, so none of them is used again.
+                The wallet signs from transaction <span id="restored-next">…</span>: when a pending
+                transaction lands, or when the recovery key moves the account there.
+              </p>
+              <div class="actions"><button id="recover" class="plain">Sign a recovery</button></div>
+              <div id="recovery" class="stack" hidden>
+                <p class="hint">
+                  Send what follows as a plain transaction from any Sepolia address, with any wallet. The
+                  signature inside is the authorisation, so it does not matter who sends it. It takes
+                  about 240,000 gas. Then press Refresh. <span id="recovery-count"></span>
+                </p>
+                <ol id="recovery-calls" class="calls"></ol>
+              </div>
+            </div>
+          </div>
           <dl class="table">
             <dt>Key in force</dt>
             <dd><code id="key">…</code></dd>
@@ -123,6 +151,9 @@
             </label>
             <div class="wide"><button id="send-button" class="primary">Sign and send</button></div>
           </form>
+          <p id="send-wait" class="hint" hidden>
+            The wallet was restored and cannot sign for this transaction number. See One-time keys above.
+          </p>
           <ol id="log" class="log"></ol>
         </div>
       </section>

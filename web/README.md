@@ -43,6 +43,15 @@ things in its own terms:
 * **The same message twice.** Asking again for a message already signed returns the same signature, with
   the randomizer that was stored for it, and spends nothing.
 
+A backup put back is a fourth case. A backup holds the seeds and the state as it was when the file was
+saved. What it says about spent keys may be out of date, so `Wallet.restore` reads it for the seeds only
+and treats every key of the transaction in hand as spent, as the command line signer's `wallet-restore`
+does. It also asks the chain which key the account holds and refuses a backup that does not give that
+key. The restored wallet signs again from the next transaction: when a pending one lands, or when the
+recovery key moves the account there. `account.signRecovery()` signs that move and returns calldata that
+any address can send, and the page shows it with a button to copy it. The account has no key that could
+pay for that transaction itself, so somebody's ordinary address has to send it.
+
 A tree has four keys, so a transaction can be signed again with other fees three times. The wallet
 follows the account's transaction number by one step at a time and reports anything else: a key on chain
 that it does not derive, or a number that moved without it.
@@ -51,8 +60,9 @@ that it does not derive, or a number that moved without it.
 share one stored wallet with a tree of eight keys and ask, at the same moment, for signatures of nine
 different messages. In Chrome eight were signed, each with a key of its own, and the ninth was refused.
 
-What none of this prevents is a copy of the stored state used somewhere else. The backup the page
-offers holds both seeds in the clear and is for restoring a lost wallet, not for running two.
+What none of this prevents is a copy of the stored state used somewhere else while the original is
+still in use. The backup the page offers holds both seeds in the clear and is for restoring a lost
+wallet, not for running two.
 
 ## Where the page is served from
 
@@ -119,7 +129,8 @@ them:
     node build.mjs locktest                                                           then serve build/locktest/ and open it
 
 The script takes `--bundler pimlico|candide`, and `--to <address> --value <ether>` for a transfer instead
-of the empty call.
+of the empty call. With `--restore <backup file>` it makes the wallet file from a backup, and with
+`--recover <out file>` it signs a recovery and writes the calls to send, sending nothing itself.
 
 The tests check that a root, a signature and a recovery signature made by the module are byte for byte
 those of the command line signer for the same seeds.

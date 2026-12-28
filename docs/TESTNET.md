@@ -125,6 +125,23 @@ What the run showed beyond "it works":
 * **An account that holds nothing cannot be estimated at all.** The EntryPoint stops where the account
   should pay its prefund. The wallet checks the balance first and says so in plain words.
 
+The same day a wallet was put back from a backup, twice: the terminal wallet into a new file, then that
+one into a browser. A backup cannot say which one-time keys signed after it was made, so a restored
+wallet treats every key of the transaction in hand as spent, and it refused to sign both times. The
+recovery key then moved the account to the next transaction, in a plain transaction relayed by an
+unrelated address, and the restored wallet signed from there. The copy that was left behind refused to
+sign after that: the account had moved without it.
+
+| Step | Transaction | Gas |
+|---|---|---|
+| `recover` at transaction 4, signed by the restored terminal wallet | `0x78ff5f19e71754fab9dca42514f38e2c3643fef9ba04d9de1d0671b1f8d2d0c5` | 236,440 |
+| Operation 5 from the restored terminal wallet, Candide | `0x5a15690117f6438173bef5ca78ec79fa286ef0cde808919086bf80881e7640bf` | 125,279 |
+| `recover` at transaction 6, signed in the browser, the same bytes the terminal gives | `0x097e24ffc5c983b023a50cdbbc9242985a6abdcdeef46177b4ea4fab361810ad` | 236,440 |
+| Operation 7 from the wallet restored in the browser, Candide | `0x66fda98219e321d2bf22944bd197ad0a1d627cc56f07e53c3ac04245f510e461` | 125,327 |
+
+A recovery carries a 3,352-byte signature in 3,460 bytes of calldata and pays the calldata floor,
+15,000 + 64 x 3,460 = 236,440, the figure of the recovery of 2026-12-05.
+
 ### Conservative parameter set `ef` (26-byte hash values)
 
 | | Address or transaction | Gas |

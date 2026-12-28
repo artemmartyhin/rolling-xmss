@@ -3,10 +3,12 @@ export { IndexedDbStore, MemoryStore, type Signed, type Store, Wallet, WalletErr
 export {
   DEFAULT_VERIFICATION_GAS,
   type KeyState,
+  type Recovery,
   type RollingAccount,
   type ToRollingAccountParameters,
   rollingAccountAbi,
   rollingAccountFactoryAbi,
+  recoverDigest,
   toRollingAccount,
   userOpDigest,
 } from './account'

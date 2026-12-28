@@ -52,6 +52,9 @@ export const rollingAccountAbi = parseAbi([
   'function height() view returns (uint256)',
   'function recoveryKey() view returns (bytes32)',
   'function signaturesPerKey() view returns (uint256)',
+  'function recover(bytes32 newRoot, bytes sig)',
+  'function recoverDigest(bytes32 newRoot) view returns (bytes32)',
+  'error BadSignature()',
   'error OnlyEntryPoint()',
   'error ExecutionFailed(bytes ret)',
   'error BatchCallFailed(uint256 index)',
@@ -65,7 +68,8 @@ export const rollingAccountFactoryAbi = parseAbi([
 
 /** Domain tag of a user operation signature, as in RollingAccount4337.sol. */
 const USEROP_TAG = keccak256(stringToHex('RollingAccount4337.userOp'))
-
+/** Domain tag of a recovery signature, as in RollingAccount.sol. */
+const RECOVER_TAG = keccak256(stringToHex('RollingAccount.recover'))
 
 function leftAligned(b: Bytes): Hex {
   const w = new Uint8Array(32)
@@ -78,6 +82,29 @@ export function userOpDigest(userOpHash: Hex, nextRoot: Hex): Hex {
   return keccak256(
     encodeAbiParameters([{ type: 'bytes32' }, { type: 'bytes32' }, { type: 'bytes32' }], [USEROP_TAG, userOpHash, nextRoot]),
   )
+}
+
+/** The 32-byte message the recovery key signs to move `account` from transaction `nonce` to `newRoot`. */
+export function recoverDigest(chainId: number, account: Address, nonce: bigint, newRoot: Hex): Hex {
+  return keccak256(
+    encodeAbiParameters(
+      [{ type: 'bytes32' }, { type: 'uint256' }, { type: 'address' }, { type: 'uint256' }, { type: 'bytes32' }],
+      [RECOVER_TAG, BigInt(chainId), account, nonce, newRoot],
+    ),
+  )
+}
+
+/** A recovery, ready to be sent by anybody: the signature is the authorisation, the sender is nobody. */
+export type Recovery = {
+  /** Transaction number the account is moved past. */
+  transactionNumber: bigint
+  /** The key the account will hold afterwards: the wallet's own key for the next transaction. */
+  newRoot: Hex
+  /** Plain transactions to send in this order. The first creates the account if it is not on chain. */
+  calls: { to: Address; data: Hex; what: string }[]
+  /** Different messages the recovery key has signed, this one included, and how many it signs at full strength. */
+  signed: number
+  budget: number
 }
 
 export type KeyState = {
@@ -98,6 +125,11 @@ export type RollingAccountImplementation = SmartAccountImplementation<
     wallet: Wallet
     /** The account's key and transaction number, from the chain. */
     getKeyState: () => Promise<KeyState>
+    /**
+     * Sign, with the recovery key, a move of the account to the wallet's key for the next transaction.
+     * Nothing is sent: the result is calldata for a plain transaction from any address.
+     */
+    signRecovery: () => Promise<Recovery>
   }
 >
 export type RollingAccount = Awaited<ReturnType<typeof toRollingAccount>>
@@ -144,10 +176,43 @@ export async function toRollingAccount(parameters: ToRollingAccountParameters) {
     return { deployed: true, nonce, root }
   }
 
+  async function signRecovery(): Promise<Recovery> {
+    const chainId = client.chain?.id
+    if (chainId === undefined) throw new Error('the client has no chain: a recovery is signed for one chain')
+    const account = await getAddress()
+    const state = await getKeyState()
+    const newRoot = leftAligned(wallet.root(state.nonce + 1n))
+    const digest = recoverDigest(chainId, account, state.nonce, newRoot)
+    if (state.deployed) {
+      // The account's own reading of the same message. A difference would mean a signature that the
+      // account refuses, for which the recovery key would have been used for nothing.
+      const onChain = await readContract(client, { abi: rollingAccountAbi, address: account, functionName: 'recoverDigest', args: [newRoot] })
+      if (onChain !== digest) throw new Error('the account computes another recovery message than this wallet: nothing was signed')
+    }
+    const { signature, count } = await wallet.signRecovery(hexToBytes(digest))
+    const recover = {
+      to: account,
+      data: encodeFunctionData({ abi: rollingAccountAbi, functionName: 'recover', args: [newRoot, bytesToHex(signature)] }),
+      what: 'recover: the account takes the key of the next transaction',
+    }
+    const create = {
+      to: factory.address,
+      data: encodeFunctionData({ ...factory, functionName: 'createAccount', args: setup }),
+      what: 'createAccount: puts the account on chain',
+    }
+    return {
+      transactionNumber: state.nonce,
+      newRoot,
+      calls: state.deployed ? [recover] : [create, recover],
+      signed: count,
+      budget: wallet.core.recoveryBudget,
+    }
+  }
+
   return toSmartAccount({
     client,
     entryPoint,
-    extend: { abi: rollingAccountAbi, factory, wallet, getKeyState },
+    extend: { abi: rollingAccountAbi, factory, wallet, getKeyState, signRecovery },
 
     getAddress,
 

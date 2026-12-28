@@ -1,4 +1,4 @@
-import { type Address, type Hex, bytesToHex, formatEther, formatGwei, isAddress, parseEther } from 'viem'
+import { type Address, type Hex, bytesToHex, formatEther, formatGwei, hexToBytes, isAddress, parseEther } from 'viem'
 import { entryPoint07Abi, entryPoint07Address } from 'viem/account-abstraction'
 import { type RollingAccount, toRollingAccount } from '../account'
 import { type Core, loadCore } from '../core'
@@ -41,6 +41,7 @@ let core: Core
 let wallet: Wallet | undefined
 let account: RollingAccount | undefined
 let busy = false
+let waiting = false
 
 async function refresh() {
   if (!account || !wallet) return
@@ -61,14 +62,56 @@ async function refresh() {
   $('key').textContent = state.root.slice(0, 2 + 2 * core.hashLen)
   // Keys recorded for an earlier transaction number are gone with their tree.
   const used = status.nonce === state.nonce ? status.used : 0
-  $('keys').textContent = `${status.capacity - used} of ${status.capacity} unused`
+  // A restored wallet does not know which keys of this transaction have signed: it waits for the next.
+  waiting = status.restored && status.nonce === state.nonce
+  $('keys').textContent = waiting
+    ? `Waiting for transaction ${state.nonce + 1n}`
+    : `${status.capacity - used} of ${status.capacity} unused`
   // One cell per key: struck when it has signed, marked when it is the one the next signature takes.
   $('cells').replaceChildren(
     ...Array.from({ length: status.capacity }, (_, i) =>
-      element('span', `cell ${i < used ? 'spent' : i === used ? 'next' : ''}`, String(i + 1)),
+      element('span', `cell ${waiting ? 'unknown' : i < used ? 'spent' : i === used ? 'next' : ''}`, String(i + 1)),
     ),
   )
+  show('keys-hint', !waiting)
+  show('restored', waiting)
+  show('send-wait', waiting)
+  if (!waiting) show('recovery', false)
+  $('restored-nonce').textContent = state.nonce.toString()
+  $('restored-next').textContent = (state.nonce + 1n).toString()
+  $<HTMLButtonElement>('send-button').disabled = busy || waiting
   show('fund', balance === 0n)
+}
+
+/** A button that puts `text` on the clipboard and says so for a moment. */
+function copyButton(label: string, text: string) {
+  const button = element('button', 'plain', label)
+  button.type = 'button'
+  button.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(text)
+    button.textContent = 'Copied'
+    setTimeout(() => (button.textContent = label), 1500)
+  })
+  return button
+}
+
+/** Sign a recovery and show its calls. Nothing is sent from here: the account has no key that pays. */
+async function onRecover() {
+  if (!account) return
+  show('error', false)
+  const recovery = await account.signRecovery()
+  $('recovery-count').textContent = `The recovery key has now signed ${recovery.signed} of the ${recovery.budget} messages it signs at full strength.`
+  $('recovery-calls').replaceChildren(
+    ...recovery.calls.map((call) => {
+      const item = element('li', '')
+      const bytes = (call.data.length - 2) / 2
+      const buttons = element('div', 'actions')
+      buttons.append(copyButton('Copy address', call.to), copyButton(`Copy data, ${bytes.toLocaleString('en-US')} bytes`, call.data))
+      item.append(element('b', '', call.what), element('code', '', `to ${call.to}`), element('code', '', `data ${short(call.data, 26, 16)}`), buttons)
+      return item
+    }),
+  )
+  show('recovery')
 }
 
 /** The signature as a bar drawn to scale, one part per field, and the same parts named underneath. */
@@ -192,7 +235,7 @@ async function onSend(event: Event) {
     line('Stop', 'Nothing more was sent. The reason is in the message below.', 'bad')
   } finally {
     busy = false
-    $<HTMLButtonElement>('send-button').disabled = false
+    $<HTMLButtonElement>('send-button').disabled = waiting
     await refresh().catch(fail)
   }
 }
@@ -206,6 +249,31 @@ $('create-button').addEventListener('click', async () => {
     fail(error)
   }
 })
+$<HTMLInputElement>('restore-file').addEventListener('change', async (event) => {
+  const input = event.target as HTMLInputElement
+  const picked = input.files?.[0]
+  input.value = ''
+  if (!picked) return
+  show('error', false)
+  try {
+    let backup: unknown
+    try {
+      backup = JSON.parse(await picked.text())
+    } catch {
+      throw new Error('That file is not a backup of a rolling-xmss wallet.')
+    }
+    const { client } = sepoliaClients()
+    // The backup is read for its seeds. The chain says where the account is and which key it holds.
+    await Wallet.restore(core, store, backup, async (w) => {
+      const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
+      return { nonce: at.nonce, key: hexToBytes(at.root) }
+    })
+    await open()
+  } catch (error) {
+    fail(error)
+  }
+})
+$('recover').addEventListener('click', () => onRecover().catch(fail))
 $('send-form').addEventListener('submit', onSend)
 $('refresh').addEventListener('click', () => refresh().catch(fail))
 $('copy').addEventListener('click', async () => {

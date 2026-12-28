@@ -1,13 +1,15 @@
 // The account on Sepolia through a public bundler, from a terminal.
 //
 //   node build.mjs scripts && node build/scripts/sepolia.mjs <wallet file> [--bundler pimlico|candide] [--to <address>] [--value <ether>] [--send]
+//   ... <wallet file> --restore <backup file>     make the wallet file from a backup, if it is not there
+//   ... <wallet file> --recover <out file>        sign a recovery and write its calls there; sends nothing
 //
 // Without --send it creates the wallet file if there is none, prints the account's address and asks the
 // bundler to estimate one operation, which signs nothing. With --send it signs and sends that operation:
 // by default a call to the account itself with no value and no data. The account pays, so it needs
 // Sepolia ETH.
-import { readFileSync } from 'node:fs'
-import { type Address, formatEther, formatGwei, keccak256, parseEther, toHex } from 'viem'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { type Address, formatEther, formatGwei, hexToBytes, keccak256, parseEther, toHex } from 'viem'
 import { readContract } from 'viem/actions'
 import { rollingAccountAbi, rollingAccountFactoryAbi, toRollingAccount, userOpDigest } from '../src/account'
 import { loadCore } from '../src/core'
@@ -25,15 +27,39 @@ const bundler = (option('bundler') ?? 'pimlico') as BundlerName
 const core = await loadCore(readFileSync('core/target/wasm32-unknown-unknown/release/rolling_xmss_core.wasm'))
 if (core.profile !== SEPOLIA.profile) throw new Error(`the signer is built for ${core.profile}, the factory for ${SEPOLIA.profile}`)
 const store = new FileStore(path)
-const wallet = (await Wallet.open(core, store)) ?? (await Wallet.create(core, store))
-
 const { client, bundlerClient } = sepoliaClients(bundler)
+const backup = option('restore')
+let wallet = await Wallet.open(core, store)
+if (!wallet && backup) {
+  // The backup is read for its seeds. The chain says where the account is and which key it holds.
+  wallet = await Wallet.restore(core, store, JSON.parse(readFileSync(backup, 'utf8')), async (w) => {
+    const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
+    return { nonce: at.nonce, key: hexToBytes(at.root) }
+  })
+  console.log('restored     ', 'from', backup)
+}
+wallet ??= await Wallet.create(core, store)
+
 const account = await toRollingAccount({ client, wallet, factoryAddress: SEPOLIA.factory })
 const state = await account.getKeyState()
 const balance = await client.getBalance({ address: account.address })
 console.log('account      ', account.address)
 console.log('deployed     ', state.deployed, '| transaction number', state.nonce, '| key', state.root.slice(0, 34))
 console.log('balance      ', formatEther(balance), 'ETH')
+const before = await wallet.status()
+if (before.restored && before.nonce === state.nonce) {
+  console.log('wallet       ', `restored: the keys of transaction ${before.nonce} count as spent. It signs again from transaction ${before.nonce + 1n}`)
+}
+
+const out = option('recover')
+if (out) {
+  const recovery = await account.signRecovery()
+  writeFileSync(out, JSON.stringify(recovery.calls, null, 2) + '\n')
+  console.log('recovery     ', `signed for transaction ${recovery.transactionNumber}, ${recovery.signed} of ${recovery.budget} recovery signatures used`)
+  for (const call of recovery.calls) console.log('  send to    ', call.to, `| ${(call.data.length - 2) / 2} bytes of data | ${call.what}`)
+  console.log('calls        ', 'written to', out, '| any address can send them')
+  process.exit(0)
+}
 
 // The digest computed here against the one the deployed code computes.
 const implementation = await readContract(client, {

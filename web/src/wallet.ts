@@ -15,9 +15,13 @@
  *   - storage that reports success before the data is on disk. `Store.save` must resolve only when the
  *     state is durable; see IndexedDbStore.
  *
- * What nothing here can prevent: a copy of the stored state, or an old backup put back, used to sign a
- * different message for the same transaction number. And the seeds are stored in the clear: this is a
- * wallet for a test network.
+ * A backup put back is read for its seeds only. What it says about which keys have signed may be out
+ * of date, so `Wallet.restore` treats every key of the transaction in hand as spent, as the command
+ * line signer does: the wallet signs again once the account has moved to the next transaction.
+ *
+ * What nothing here can prevent: a copy of the stored state used to sign a different message for the
+ * same transaction number while the original is still in use. And the seeds are stored in the clear:
+ * this is a wallet for a test network.
  */
 import type { Bytes, Core } from './core'
 
@@ -34,7 +38,10 @@ export interface WalletFile {
   pubSeed: string
   /** Transaction number the entries of `signed` belong to, decimal. */
   nonce: string
-  /** Messages signed for transaction `nonce` and the randomizer of each. Position = key inside the tree. */
+  /**
+   * Messages signed for transaction `nonce` and the randomizer of each. Position = key inside the tree.
+   * In a restored wallet every key of the transaction it was restored at holds `UNKNOWN` instead.
+   */
   signed: { msg: string; rho: string }[]
   /** Every different message the recovery key has signed. */
   recoverySigned: string[]
@@ -52,12 +59,17 @@ export class WalletError extends Error {
   override name = 'WalletError'
 }
 
+/** In place of a message: this key may have signed something before the state was lost. */
+const UNKNOWN = 'unknown'
+
 const hex = (b: Bytes) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 function unhex(s: string, len: number, what: string): Bytes {
   if (!/^[0-9a-f]*$/.test(s) || s.length !== 2 * len) throw new WalletError(`stored ${what} is damaged`)
   return Uint8Array.from({ length: len }, (_, i) => parseInt(s.slice(2 * i, 2 * i + 2), 16))
 }
 const same = (a: Bytes, b: Bytes) => a.length === b.length && a.every((x, i) => x === b[i])
+/** A key as the account stores it: left-aligned in 32 bytes. */
+const word = (key: Bytes) => Uint8Array.from({ length: 32 }, (_, i) => key[i] ?? 0)
 
 export interface Signed {
   signature: Bytes
@@ -111,6 +123,60 @@ export class Wallet {
     })
   }
 
+  /**
+   * Put a backup back, into a store that holds no wallet.
+   *
+   * The seeds say which keys exist, not which of them have signed since the backup was made. The only
+   * safe reading is that every key of the transaction in hand has: the wallet comes back unable to sign
+   * for it, and signs again when the account is at the next transaction, because a pending transaction
+   * landed or because the recovery key moved it there (`signRecovery`).
+   *
+   * `chainOf` is asked for the account's transaction number and the key in force, for the wallet these
+   * seeds give. The wallet derives its own key for that number and refuses unless the two are equal,
+   * so that a backup of another account, or of an account since moved to somebody else's key, is not
+   * taken for a working wallet.
+   */
+  static async restore(
+    core: Core,
+    store: Store,
+    backup: unknown,
+    chainOf: (wallet: Wallet) => Promise<{ nonce: bigint; key: Bytes }>,
+  ): Promise<Wallet> {
+    const b = backup as Partial<WalletFile> | null
+    if (typeof b !== 'object' || b === null || b.version !== 1 || typeof b.profile !== 'string') {
+      throw new WalletError('this is not a backup of a rolling-xmss wallet')
+    }
+    for (const field of ['hotSeed', 'recoverySeed', 'pubSeed'] as const) {
+      if (typeof b[field] !== 'string') throw new WalletError('this is not a backup of a rolling-xmss wallet')
+    }
+    const file: WalletFile = {
+      version: 1,
+      profile: b.profile,
+      height: b.height as number,
+      hotSeed: b.hotSeed as string,
+      recoverySeed: b.recoverySeed as string,
+      pubSeed: b.pubSeed as string,
+      nonce: '0',
+      signed: [],
+      // What the recovery key had signed by the time of the backup: at least that much is used up.
+      recoverySigned: Array.isArray(b.recoverySigned) ? b.recoverySigned.filter((m) => /^[0-9a-f]{64}$/.test(String(m))) : [],
+    }
+    const wallet = Wallet.from(core, store, file)
+    const chain = await chainOf(wallet)
+    if (!same(word(chain.key), word(wallet.root(chain.nonce)))) {
+      throw new WalletError(
+        `the key in force on chain is not the one this backup gives for transaction ${chain.nonce}: another account, or the account was moved to a key of somebody else`,
+      )
+    }
+    file.nonce = chain.nonce.toString()
+    file.signed = Array.from({ length: wallet.capacity }, () => ({ msg: UNKNOWN, rho: '' }))
+    return store.exclusive(async () => {
+      if (await store.load()) throw new WalletError('there is a wallet here already; it will not be overwritten')
+      await store.save(file)
+      return wallet
+    })
+  }
+
   /** The wallet in the store, or undefined if there is none. */
   static async open(core: Core, store: Store): Promise<Wallet | undefined> {
     const file = await store.load()
@@ -144,10 +210,14 @@ export class Wallet {
     return this.core.recoveryKey(this.recoverySeed, this.pubSeed)
   }
 
-  /** Transaction number the wallet last signed for, and how many of its keys have signed. */
-  async status(): Promise<{ nonce: bigint; used: number; capacity: number }> {
+  /**
+   * Transaction number the wallet last signed for, and how many of its keys have signed. `restored`
+   * says that the keys of that number count as spent because the wallet was put back from a backup.
+   */
+  async status(): Promise<{ nonce: bigint; used: number; capacity: number; restored: boolean }> {
     const file = await this.read()
-    return { nonce: BigInt(file.nonce), used: file.signed.length, capacity: this.capacity }
+    const restored = file.signed.length > 0 && file.signed.every((s) => s.msg === UNKNOWN)
+    return { nonce: BigInt(file.nonce), used: file.signed.length, capacity: this.capacity, restored }
   }
 
   /**
@@ -164,10 +234,7 @@ export class Wallet {
       const nonce = BigInt(file.nonce)
 
       if (chainKey) {
-        const mine = this.root(nonce)
-        const key = chainKey.length === 32 ? chainKey : Uint8Array.from({ length: 32 }, (_, i) => chainKey[i] ?? 0)
-        const padded = Uint8Array.from({ length: 32 }, (_, i) => mine[i] ?? 0)
-        if (!same(key, padded)) {
+        if (!same(word(chainKey), word(this.root(nonce)))) {
           throw new WalletError(
             'the key in force on chain is not one this wallet derives: the account was recovered to another key. Refusing to sign',
           )
@@ -179,6 +246,11 @@ export class Wallet {
       let rho: Bytes
       const spent = slot < 0
       if (spent) {
+        if (file.signed.length >= this.capacity && file.signed.every((s) => s.msg === UNKNOWN)) {
+          throw new WalletError(
+            `this wallet was restored from a backup, and any key of transaction ${nonce} may have signed before. It signs again from transaction ${nonce + 1n}: when a pending transaction lands, or when the recovery key moves the account on`,
+          )
+        }
         if (file.signed.length >= this.capacity) {
           throw new WalletError(
             `all ${this.capacity} one-time keys for transaction ${nonce} have signed different messages; send one of those, or use the recovery key`,

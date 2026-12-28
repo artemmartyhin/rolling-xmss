@@ -220,6 +220,11 @@ dt {
 .cell.next {
   box-shadow: inset 0 0 0 3px var(--accent);
 }
+.cell.unknown {
+  border-color: var(--mute);
+  background: repeating-linear-gradient(-45deg, var(--mute) 0 2px, transparent 2px 6px);
+  color: var(--mute);
+}
 .cell.spent {
   background:
     linear-gradient(to top right, transparent calc(50% - 1px), var(--accent) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
@@ -229,6 +234,77 @@ dt {
 .keys-count {
   font: 600 1.125rem/1.2 var(--display);
   font-variant-numeric: tabular-nums;
+}
+
+/* Something the reader has to act on, marked like the caution at the top */
+.notice {
+  display: grid;
+  grid-template-columns: 0.75rem minmax(0, 1fr);
+  gap: 0.875rem;
+  font-size: 0.875rem;
+}
+.notice[hidden] {
+  display: none;
+}
+.notice::before {
+  content: '';
+  background: repeating-linear-gradient(-45deg, var(--ink) 0 4px, var(--accent) 4px 8px);
+}
+.notice p {
+  max-width: 44rem;
+}
+.calls {
+  display: grid;
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+  counter-reset: call;
+}
+.calls li {
+  display: grid;
+  gap: 0.4rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--rule);
+  counter-increment: call;
+}
+.calls b {
+  font: 600 0.6875rem/1.4 var(--display);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.calls b::before {
+  content: counter(call, decimal-leading-zero) '  ';
+  color: var(--mute);
+  font-family: var(--mono);
+  font-weight: 400;
+}
+.calls code {
+  overflow-wrap: anywhere;
+}
+.file {
+  position: relative;
+  cursor: pointer;
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  color: var(--ink);
+  font: 600 0.75rem/1.2 var(--display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.file:hover {
+  background: var(--ink);
+  color: var(--paper);
+}
+.file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Name and value, ruled */
