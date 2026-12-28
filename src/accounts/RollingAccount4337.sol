@@ -22,8 +22,8 @@ import {IAccount, PackedUserOperation} from "../interfaces/IAccount.sol";
 ///      There is deliberately no ERC-1271 `isValidSignature`. Signing an off-chain message would spend a
 ///      leaf that no transaction ever burns, and the same leaf would then sign the next operation.
 ///
-///      Not audited. Tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where the
-///      author called `handleOps` himself: no bundler has simulated an operation of this account.
+///      Not audited. Tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where two
+///      public bundlers accepted and included its operations (docs/TESTNET.md).
 contract RollingAccount4337 is RollingAccount, IAccount {
     /// @dev ERC-4337 return value for a signature that does not verify.
     uint256 private constant SIG_VALIDATION_FAILED = 1;
@@ -65,18 +65,25 @@ contract RollingAccount4337 is RollingAccount, IAccount {
     }
 
     /// @inheritdoc IAccount
-    /// @dev Returns 1 without changing state if the signature is malformed or invalid. On success the
+    /// @dev Returns 1 and leaves the key alone if the signature is malformed or invalid. On success the
     ///      key has rolled to the root carried in the signature field.
+    ///
+    ///      The prefund is paid in both cases, as the reference accounts do. A bundler estimates gas
+    ///      with a placeholder signature, and the EntryPoint checks the prefund before it looks at the
+    ///      result of validation: an account that keeps its prefund on a wrong signature cannot be
+    ///      estimated at all ("AA21 didn't pay prefund"). Nothing is given away by paying: only the
+    ///      EntryPoint can call this function, the payment becomes the account's own deposit there, and
+    ///      on chain the EntryPoint reverts the whole bundle for a signature that does not verify.
     function validateUserOp(PackedUserOperation calldata userOp, bytes32 userOpHash, uint256 missingAccountFunds)
         external
         onlyEntryPoint
         returns (uint256 validationData)
     {
         bytes calldata s = userOp.signature;
-        if (s.length < ROOT_FIELD) return SIG_VALIDATION_FAILED;
+        if (s.length < ROOT_FIELD) return _payPrefundAndFail(missingAccountFunds);
         bytes32 nextRoot = bytes32(s[:ROOT_FIELD]);
         (bool ok,,) = _tryRoll(userOpDigest(userOpHash, nextRoot), nextRoot, s[ROOT_FIELD:]);
-        if (!ok) return SIG_VALIDATION_FAILED;
+        if (!ok) return _payPrefundAndFail(missingAccountFunds);
 
         if (missingAccountFunds != 0) {
             // The EntryPoint checks its own balance for this account afterwards, so the result of the
@@ -86,6 +93,17 @@ contract RollingAccount4337 is RollingAccount, IAccount {
             }
         }
         return 0;
+    }
+
+    /// @dev The prefund of an operation whose signature did not verify. Kept apart from the payment
+    ///      in `validateUserOp` so that the path of a valid operation is the code it was without it.
+    function _payPrefundAndFail(uint256 missingAccountFunds) private returns (uint256) {
+        if (missingAccountFunds != 0) {
+            assembly ("memory-safe") {
+                pop(call(gas(), caller(), missingAccountFunds, 0, 0, 0, 0))
+            }
+        }
+        return SIG_VALIDATION_FAILED;
     }
 
     /// @notice Make the call of a validated user operation.

@@ -265,8 +265,11 @@ contract RollingAccountFormal is Test {
     ) public {
         _given(state, hotOk, leaf, false);
         vm.assume(missing <= 1 ether);
+        uint256 held = EP.balance;
         vm.prank(EP);
         uint256 result = acct.validateUserOp(_op(next, sig), userOpHash, missing);
+        // The prefund is paid whatever the verdict: a bundler estimates with a placeholder signature.
+        assert(EP.balance == held + missing);
         if (_accepted(state, hotOk, leaf)) {
             assert(result == 0);
             assert(_state() == _rolled(state, next));
@@ -285,9 +288,11 @@ contract RollingAccountFormal is Test {
         PackedUserOperation memory op;
         op.sender = address(acct);
         op.signature = hex"00112233445566778899aabbccddeeff00112233445566778899aabbccddee"; // 31 bytes
+        uint256 held = EP.balance;
         vm.prank(EP);
-        assert(acct.validateUserOp(op, userOpHash, 0) == 1);
+        assert(acct.validateUserOp(op, userOpHash, 1 gwei) == 1);
         assert(_state() == state);
+        assert(EP.balance == held + 1 gwei);
     }
 
     /// Nobody but the EntryPoint can validate or execute through the ERC-4337 path, even with a signature

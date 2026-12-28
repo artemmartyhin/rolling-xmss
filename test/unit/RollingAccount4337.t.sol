@@ -72,18 +72,36 @@ contract RollingAccount4337Test is SignerTest {
         assertEq(target.last(), 7);
     }
 
-    function test_invalid_signature_returns_1_and_changes_nothing() public {
+    /// A wrong signature leaves the key alone. The prefund is paid all the same: a bundler estimates gas
+    /// with a placeholder signature, and the EntryPoint checks the prefund first.
+    function test_invalid_signature_returns_1_keeps_the_key_and_pays_prefund() public {
         PackedUserOperation memory op = _op(7, 1 gwei);
         _signOp(op, 0, 0);
+        (bytes32 rootBefore,) = acct.keyState();
         vm.prank(EP);
         assertEq(acct.validateUserOp(op, keccak256("another hash"), 0.01 ether), 1);
-        (, uint64 nonce) = acct.keyState();
+        (bytes32 root, uint64 nonce) = acct.keyState();
         assertEq(nonce, 0);
-        assertEq(EP.balance, 0);
+        assertEq(root, rootBefore);
+        assertEq(EP.balance, 0.01 ether);
 
+        // a signature field too short to hold a next key, and the placeholder a bundler sends
         op.signature = hex"1234";
         vm.prank(EP);
-        assertEq(acct.validateUserOp(op, keccak256("x"), 0), 1);
+        assertEq(acct.validateUserOp(op, keccak256("x"), 0.01 ether), 1);
+        assertEq(EP.balance, 0.02 ether);
+
+        bytes memory stub = new bytes(32 + TSXMSS.SIG_FIXED + TSXMSS.N * H);
+        for (uint256 i = 0; i < stub.length; i++) {
+            stub[i] = 0xff;
+        }
+        op.signature = stub;
+        vm.prank(EP);
+        assertEq(acct.validateUserOp(op, keccak256("x"), 0.01 ether), 1);
+        assertEq(EP.balance, 0.03 ether);
+        (root, nonce) = acct.keyState();
+        assertEq(nonce, 0);
+        assertEq(root, rootBefore);
     }
 
     /// The next root travels in the signature field, which the user operation hash does not cover.

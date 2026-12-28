@@ -67,6 +67,14 @@ The charge is higher than the gas of the bundle because `preVerificationGas` is 
 by Pimlico's estimate for an operation of this size. After each operation the account's key was the root
 the wallet computes for the next tree.
 
+That account already had a deposit in the EntryPoint. A new one has none, and on 2026-12-27 both
+bundlers refused to estimate the first operation of a new account: "AA21 didn't pay prefund". A bundler
+estimates with a placeholder signature, the EntryPoint checks the prefund before it looks at the verdict,
+and the account returned its verdict on a wrong signature without paying. With the simulation told that
+the account had a deposit, both estimated it, so nothing else stood in the way. The account now pays its
+prefund in both cases, as the reference accounts do. The factories listed on this page were deployed
+before that change.
+
 ### Conservative parameter set `ef` (26-byte hash values)
 
 | | Address or transaction | Gas |
