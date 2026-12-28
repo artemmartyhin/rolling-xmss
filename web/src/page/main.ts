@@ -15,6 +15,20 @@ function link(el: HTMLAnchorElement, kind: 'address' | 'tx', value: string, text
   el.href = explorer(kind, value)
   el.textContent = text
 }
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = '') {
+  const el = document.createElement(tag)
+  el.className = className
+  el.textContent = text
+  return el
+}
+/** An amount for a readout: eight decimals, cut and not rounded up. The exact figure goes in the title. */
+function eth(el: HTMLElement, wei: bigint) {
+  const [whole = '0', fraction = ''] = formatEther(wei).split('.')
+  const cut = fraction.slice(0, 8).replace(/0+$/, '')
+  const text = cut ? `${whole}.${cut}` : whole
+  el.textContent = wei > 0n && text === '0' ? 'under 0.00000001' : text
+  el.title = `${formatEther(wei)} ETH`
+}
 function fail(error: unknown) {
   const message = error instanceof Error ? (('shortMessage' in error && (error.shortMessage as string)) || error.message) : String(error)
   $('error').textContent = message
@@ -37,49 +51,88 @@ async function refresh() {
     client.readContract({ abi: entryPoint07Abi, address: entryPoint07Address, functionName: 'balanceOf', args: [account.address] }),
     wallet.status(),
   ])
-  $('balance').textContent = `${formatEther(balance)} ETH`
+  eth($('balance'), balance)
   // What a transaction reserves for gas and does not use stays with the EntryPoint, in the account's name.
-  $('deposit').textContent = `${formatEther(deposit)} ETH held by the EntryPoint`
-  $('deployed').textContent = state.deployed ? 'deployed' : 'not yet: the first transaction creates it'
+  eth($('deposit'), deposit)
+  $('deployed').textContent = state.deployed ? 'Deployed' : 'Not yet'
+  $('deployed-note').textContent = state.deployed ? 'a 130-byte clone' : 'the first transaction creates it'
   $('nonce').textContent = state.nonce.toString()
+  $('keys-nonce').textContent = state.nonce.toString()
   $('key').textContent = state.root.slice(0, 2 + 2 * core.hashLen)
   // Keys recorded for an earlier transaction number are gone with their tree.
   const used = status.nonce === state.nonce ? status.used : 0
   $('keys').textContent = `${status.capacity - used} of ${status.capacity} unused`
+  // One cell per key: struck when it has signed, marked when it is the one the next signature takes.
+  $('cells').replaceChildren(
+    ...Array.from({ length: status.capacity }, (_, i) =>
+      element('span', `cell ${i < used ? 'spent' : i === used ? 'next' : ''}`, String(i + 1)),
+    ),
+  )
   show('fund', balance === 0n)
+}
+
+/** The signature as a bar drawn to scale, one part per field, and the same parts named underneath. */
+function anatomy(height: number) {
+  const total = core.signatureLength(height)
+  const path = height * core.hashLen
+  const chains = total - 4 - core.rhoLen - path
+  const parts: [string, number, string][] = [
+    ['index', 4, 'which of the keys signed'],
+    ['randomizer', core.rhoLen, 'makes the digits of the message add up to the fixed sum'],
+    ['chains', chains, `${chains / core.hashLen} chain values of ${core.hashLen} bytes`],
+    ['path', path, `${height} hashes of ${core.hashLen} bytes up to the key in force`],
+  ]
+  $('sig-bytes').textContent = String(total)
+  $('sig-note').textContent = `Made by one of the ${1 << height} one-time keys of a transaction. A Falcon-512 signature takes 666 bytes, an ML-DSA-44 one 2,420.`
+  $('anatomy').replaceChildren(
+    ...parts.map(([name, bytes]) => {
+      const bar = element('i', `part-${name}`)
+      bar.style.flexGrow = String(bytes)
+      return bar
+    }),
+  )
+  $('anatomy-legend').replaceChildren(
+    ...parts.map(([name, bytes, what]) => {
+      const item = element('li', '')
+      item.append(element('i', `part-${name}`), element('b', '', `${bytes} B`), element('small', '', what))
+      return item
+    }),
+  )
+  show('signature')
 }
 
 async function open() {
   wallet = await Wallet.open(core, store)
   show('loading', false)
   show('create', !wallet)
-  for (const id of ['account', 'send', 'details']) show(id, !!wallet)
+  for (const id of ['account', 'keys-section', 'send', 'details']) show(id, !!wallet)
+  anatomy(wallet?.height ?? 2)
   if (!wallet) return
 
   const { client } = sepoliaClients()
   account = await toRollingAccount({ client, wallet, factoryAddress: SEPOLIA.factory })
-  link($<HTMLAnchorElement>('address'), 'address', account.address)
+  // Shown whole. Where it does not fit on one line it breaks in the middle, into two halves.
+  $('address').replaceChildren(account.address.slice(0, 22), document.createElement('wbr'), account.address.slice(22))
+  $<HTMLAnchorElement>('address-link').href = explorer('address', account.address)
   $('profile').textContent = core.profile
-  $('sig-size').textContent = `${core.signatureLength(wallet.height)} bytes, from a tree of ${wallet.capacity} one-time keys per transaction`
   $('pub-seed').textContent = bytesToHex(wallet.pubSeed)
   $('recovery-key').textContent = bytesToHex(wallet.recoveryKey())
   link($<HTMLAnchorElement>('factory'), 'address', SEPOLIA.factory)
-  link($<HTMLAnchorElement>('entry-point'), 'address', entryPoint07Address, `${entryPoint07Address} (ERC-4337 v0.7)`)
+  link($<HTMLAnchorElement>('entry-point'), 'address', entryPoint07Address)
   await refresh()
 }
 
-function line(text: string, kind: 'ok' | 'bad' | '' = 'ok', href?: string) {
-  const li = document.createElement('li')
-  if (kind) li.className = kind
-  li.textContent = text
+function line(tag: string, text: string, kind: 'ok' | 'bad' = 'ok', href?: string) {
+  const li = element('li', kind)
+  const body = element('span', '', text)
   if (href) {
-    const a = document.createElement('a')
+    const a = element('a', '', 'Open the transaction')
     a.href = href
     a.target = '_blank'
     a.rel = 'noopener'
-    a.textContent = ' view'
-    li.append(a)
+    body.append(' ', a)
   }
+  li.append(element('span', 'tag', tag), body)
   $('log').append(li)
 }
 
@@ -87,26 +140,29 @@ function describe(step: Step) {
   switch (step.step) {
     case 'prepared':
       return line(
-        `Bundler estimate: up to ${formatEther(step.prefund)} ETH at ${formatGwei(step.maxFeePerGas)} gwei` +
+        'Estimate',
+        `Up to ${formatEther(step.prefund)} ETH at ${formatGwei(step.maxFeePerGas)} gwei, by the bundler` +
           (step.deploys ? '. This first transaction also creates the account.' : '.'),
       )
     case 'signed':
       return line(
-        `Signed in ${step.milliseconds} ms with one-time key ${step.keyNumber} of transaction ${step.transactionNumber}: ` +
-          `${step.signatureBytes} bytes. ${step.keysLeft} left for replacing this transaction.`,
+        'Sign',
+        `${step.signatureBytes} bytes in ${step.milliseconds} ms, with one-time key ${step.keyNumber} of transaction ${step.transactionNumber}. ` +
+          `${step.keysLeft} left for signing it again.`,
       )
     case 'sent':
-      return line(`Accepted by the bundler: ${short(step.userOpHash)}. Waiting for a block…`)
+      return line('Send', `Accepted by the bundler as ${short(step.userOpHash)}. Waiting for a block…`)
     case 'included':
       return line(
+        'Include',
         step.success
-          ? `Included. ${step.gasUsed.toLocaleString('en-US')} gas, ${formatEther(step.cost)} ETH.`
+          ? `${step.gasUsed.toLocaleString('en-US')} gas, ${formatEther(step.cost)} ETH.`
           : 'Included, but the inner call reverted. The key rolled all the same: the signature was public.',
         step.success ? 'ok' : 'bad',
         explorer('tx', step.transactionHash),
       )
     case 'rolled':
-      return line(`The key rolled. The account now holds the key of transaction ${step.transactionNumber}: ${step.key.slice(0, 2 + 2 * core.hashLen)}.`)
+      return line('Roll', `The account now holds the key of transaction ${step.transactionNumber}: ${step.key.slice(0, 2 + 2 * core.hashLen)}.`)
   }
 }
 
@@ -133,7 +189,7 @@ async function onSend(event: Event) {
     await send(account, bundlerClient, calls, describe, () => client.getBalance({ address: account!.address }))
   } catch (error) {
     fail(error)
-    line('Stopped. See the message below.', 'bad')
+    line('Stop', 'Nothing more was sent. The reason is in the message below.', 'bad')
   } finally {
     busy = false
     $<HTMLButtonElement>('send-button').disabled = false
@@ -152,7 +208,12 @@ $('create-button').addEventListener('click', async () => {
 })
 $('send-form').addEventListener('submit', onSend)
 $('refresh').addEventListener('click', () => refresh().catch(fail))
-$('copy').addEventListener('click', () => account && navigator.clipboard.writeText(account.address))
+$('copy').addEventListener('click', async () => {
+  if (!account) return
+  await navigator.clipboard.writeText(account.address)
+  $('copy').textContent = 'Copied'
+  setTimeout(() => ($('copy').textContent = 'Copy address'), 1500)
+})
 $('backup').addEventListener('click', async () => {
   if (!wallet) return
   const blob = new Blob([JSON.stringify(await wallet.backup(), null, 2)], { type: 'application/json' })
