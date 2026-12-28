@@ -4,6 +4,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Solidity 0.8.28](https://img.shields.io/badge/Solidity-0.8.28-363636?logo=solidity)](foundry.toml)
 [![live on Sepolia](https://img.shields.io/badge/Sepolia-live-627EEA?logo=ethereum&logoColor=white)](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2)
+[![wallet in a browser tab](https://img.shields.io/badge/wallet-opens%20in%20a%20tab-f0570e)](https://artemmartyhin.github.io/rolling-xmss/)
 [![article on HackMD](https://img.shields.io/badge/article-HackMD-4A4A4A?logo=hackmd&logoColor=white)](https://hackmd.io/CeyPQIFgR66dk_pVIkLZJA)
 [![discussion on Ethereum Magicians](https://img.shields.io/badge/discussion-Ethereum%20Magicians-6C3FC5)](https://ethereum-magicians.org/t/eip-8141-frame-transaction/27617/226)
 [![X: @martiukhin](https://img.shields.io/badge/X-%40martiukhin-000000?logo=x&logoColor=white)](https://x.com/martiukhin)
@@ -22,6 +23,7 @@ every transaction is signed by a tiny XMSS tree of its own.
 | With every size at 160 bits, [the level proposed for all of Ethereum](https://ethereum-magicians.org/t/30775) | an 872-byte signature, 86,936 gas for a whole transaction (parameter set `s160`) |
 | Verification, next to other hash-based verifiers | the account's 572-byte signature: 31,454 gas with its bytes, where the one-key signature of E-SHRINCS, verified by code written here from its specification, costs 1.2 times as much (37,592). With a tree of 1,024 keys: 35,379, where the closest such verifier costs 1.7 times as much (61,415) |
 | Verification, next to the fastest Solidity verifier of Falcon-512 | 10 times cheaper |
+| In a browser | [a wallet that opens in a tab](https://artemmartyhin.github.io/rolling-xmss/), on Sepolia: it makes its keys in the page, signs with the signer's own code compiled to WebAssembly and sends through a public ERC-4337 bundler |
 | On chain | [an account on Sepolia](https://sepolia.etherscan.io/address/0x5Fb96F8d99D6896EDe86b28D1d5A1a7845A62AB2) that has run every path: creation, user operations, a direct call, a recovery |
 
 How each figure was measured and what it leaves out is under [Numbers](#numbers). The account's own
@@ -156,7 +158,7 @@ account is `0xb3C00E132f3b7AAa34701811f7eADf0Fca6179dc`: 154,516, 93,080 and 369
 The current code, with the gas floor, went to Sepolia on 2026-12-26 (factory
 `0xb05532a7804a8cdc18d187d6cd5df76865c0fff0`). There a call signed with a floor of 1,000,000 gas reverted
 when it was relayed with 300,000 and landed, with the same signature, when it was relayed with 1,300,000.
-On 2026-12-28 a wallet in a browser tab ([`web/`](web)) made a new account behind the factory
+On 2026-12-28 a wallet in a browser tab ([`web/`](web), [open it](https://artemmartyhin.github.io/rolling-xmss/)) made a new account behind the factory
 `0xa7963771151149b59b2712caa0ee4fe2719305b4` and sent its operations through the public endpoints of two
 bundlers, Pimlico and Candide: 657,252 gas for the first one, which creates the account, and 125,387 for
 a steady-state one. Transaction hashes are in [docs/TESTNET.md](docs/TESTNET.md).

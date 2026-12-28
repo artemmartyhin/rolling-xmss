@@ -4,6 +4,9 @@ The account of this repository as something a person can open: a page that makes
 shows the account's address on Sepolia and sends its transactions through a public ERC-4337 bundler.
 Nothing is installed and there is no server: the page is static files.
 
+**Open it: [artemmartyhin.github.io/rolling-xmss](https://artemmartyhin.github.io/rolling-xmss/).** A new
+account holds nothing, so it needs a little Sepolia ETH from a faucet before its first transaction.
+
 Test network only. The seeds are stored in the browser without a password and the contracts are not
 audited.
 
@@ -50,6 +53,18 @@ different messages. In Chrome eight were signed, each with a key of its own, and
 
 What none of this prevents is a copy of the stored state used somewhere else. The backup the page
 offers holds both seeds in the clear and is for restoring a lost wallet, not for running two.
+
+## Where the page is served from
+
+CI builds the page from the commit and publishes it to GitHub Pages, from `main` only and only after
+every job of the workflow has passed. Its content security policy allows the page's own script and
+module, one Sepolia node and the two bundlers, and nothing else: no fonts, no analytics, no other host.
+
+Each browser has a wallet of its own: the seeds are drawn in the tab and never leave it, so nobody else
+can send from an account made there. A `github.io` address has one more limit worth knowing. Browser
+storage belongs to the host name, and all project pages of one GitHub user share a host name, so any
+other page published under it could read the stored seeds. A wallet for real funds would need a host
+name of its own, and a password on the seeds.
 
 ## Using the account from viem
 
