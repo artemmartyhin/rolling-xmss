@@ -196,14 +196,15 @@ differ between the chains, and a leaf that signs on both has signed two messages
 case easy to reach: the address depends on the first root, so the same address on two chains is the same
 first key.
 
-The wallet keeps one record and one transaction number per file. One file used for both chains picks
-another leaf for the second chain while one is left, and refuses when a chain is behind the number it has
-signed for. Two files made from the same seeds, one per chain, each look correct and reuse every leaf.
-Until the keys are derived per chain: **one pair of seeds, one chain.** The same holds for recovery. It
-replaces the key on the chain it runs on and nowhere else. An account that is not yet deployed on a chain
-can be deployed there by anyone, and whoever holds stolen seeds signs there with its first key. A recovery
-key shared between chains has one budget for all of them. Reported by `douglasborthwick-cry` in the
-discussion of ERC-8593, December 2026.
+The wallet keeps one record and one transaction number per file. One file used for both chains picks another
+leaf for the second chain while one is left, and refuses when a chain is behind the number it has signed
+for. Two files made from the same seeds, one per chain, each look correct and reuse every leaf. The
+account's address is in the message as well, so two accounts on one chain made from the same seeds reuse
+leaves in the same way. Until the keys are derived per chain and account: **one pair of seeds, one account
+on one chain.** The same holds for recovery. It replaces the key on the chain it runs on and nowhere else.
+An account that is not yet deployed on a chain can be deployed there by anyone, and whoever holds stolen
+seeds signs there with its first key. A recovery key shared between chains has one budget for all of them.
+Reported by `douglasborthwick-cry` in the discussion of ERC-8593, December 2026.
 
 ## 6. What was checked mechanically
 
