@@ -265,7 +265,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `frames/keystore/`, `src/keystore/Keystore.sol`, `script/KeystoreFixture.s.sol` | an experiment on top of that: the key as a row of the Keystore of EIP-8571 (a draft), with an authenticator that insists on the key change and a wallet that knows nothing about it. Runs on the same specification |
 | `frames/native/`, `script/NativeFixture.s.sol` | an experiment on top of that: a patch that builds the signature check into the executable specification as a protocol verifier, and the test that measures the account on it. Not part of EIP-8141 |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
-| `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |
+| `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft ERC written in the form the ERC repository takes, not submitted: what the account must bind and what a wallet must never do. Its links to other EIPs are relative to that repository |
 | `signer/` | Rust signer and reference verifier (`ts.rs`, `fors.rs`), a stateful wallet (`wallet.rs`, the `wallet-*` commands): sealed secret, integrity code, lock, split for a second device, and the generator of the test vectors (`vectors.rs`) |
 | `script/Demo4337.s.sol`, `docs/TESTNET.md` | deploy the ERC-4337 account and send one user operation |
 | `docs/SPEC.md` | byte-level specification of the signature scheme |

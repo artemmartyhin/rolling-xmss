@@ -1,10 +1,13 @@
 ---
-title: Accounts with rolling one-time keys
+title: Accounts with Rolling One-Time Keys
 description: Interface and wallet rules for smart accounts whose signing key is used up by signing
-status: Draft (not submitted)
+author: Artem Martiukhin (@artemmartyhin)
+discussions-to: https://ethereum-magicians.org/t/rolling-xmss-a-post-quantum-smart-account-with-572-byte-hash-based-signatures/30969
+status: Draft
 type: Standards Track
 category: ERC
-requires: 4337 (optional)
+created: 2026-12-29
+requires: 1271, 4337, 7562
 ---
 
 ## Abstract
@@ -38,9 +41,9 @@ answer the same questions, and they answered them differently or not at all:
 
 These are properties of one-time keys, not of a particular scheme. A wallet that supports one such
 account today cannot drive another, and each new account rediscovers the same failures. The third one
-appeared on the first live run of the reference implementation: the EntryPoint rejected the account's
-first user operation for a gas limit that was too low, and the corrected operation was a different
-message.
+appeared on the first live run of the reference implementation: the EntryPoint of
+[ERC-4337](./eip-4337.md) rejected the account's first user operation for a gas limit that was too low,
+and the corrected operation was a different message.
 
 There is a cost argument for fixing this now. Where a transaction pays a floor price per calldata byte
 (64 gas per byte under the rules live on Sepolia since 2026), the size of the signature decides the cost
@@ -49,8 +52,9 @@ They will be used. The state they need should be handled the same way everywhere
 
 ## Specification
 
-The key words "MUST", "MUST NOT", "SHOULD", "SHOULD NOT" and "MAY" are to be interpreted as described in
-RFC 2119 and RFC 8174.
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED",
+"NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119
+and RFC 8174.
 
 ### Terms
 
@@ -94,6 +98,13 @@ differ per account, such as a public seed, are exposed by functions the scheme d
    action MUST NOT verify as another kind.
 3. **Accepting is rolling.** When a signature verifies, the account MUST, before any external call,
    store the next key and increase the sequence number by one.
+
+   **Where validation cannot write.** Some transaction formats check the signature in a step that may
+   not change state, and some designs keep the key outside the account, in a contract that only answers
+   which key signed. There the code that accepts the signature MUST NOT accept it unless the same
+   transaction contains a step that rolls the key and that nothing after the acceptance can undo: not a
+   failure of a later step, not a batch it belongs to, not a lack of gas. The next key MUST be covered
+   by the signature as in rule 1.
 4. **A failed call still rolls.** If the authorised call or batch fails, the account MUST keep the new
    key and sequence number. It MAY report the failure. It MUST NOT revert the whole transaction for that
    reason alone, because the signature has been published and would stay valid.
@@ -107,11 +118,12 @@ differ per account, such as a public seed, are exposed by functions the scheme d
    Paths where the gas of the call is already under the signature, such as an ERC-4337 user operation,
    need nothing more.
 5. **No off-chain signatures by the rolling key.** The account MUST NOT accept the rolling key for
-   ERC-1271 `isValidSignature`, for permits, or for any check that does not roll the key. If it
-   implements ERC-1271 at all, it MUST use a different key whose scheme is not one-time.
+   `isValidSignature` of [ERC-1271](./eip-1271.md), for permits, or for any check that does not roll the
+   key. If it implements ERC-1271 at all, it MUST use a different key whose scheme is not one-time.
 6. **One-time keys are bound to their position.** If the key commits to several one-time keys, the
    scheme MUST bind each one-time key to the sequence number, so that a key of one sequence number
    cannot be presented for another.
+
 ### Rules for recovery
 
 7. The account MUST have a recovery key, fixed at creation or replaceable only by itself, whose scheme
@@ -160,7 +172,8 @@ An account that is also an ERC-4337 account:
 * MUST return `SIG_VALIDATION_FAILED` and MUST NOT roll when the signature does not verify;
 * SHOULD use nonce key 0 only. Parallel nonce keys of the EntryPoint do not give parallel one-time keys.
 
-During validation the account reads and writes one storage slot of its own, which ERC-7562 allows.
+During validation the account reads and writes one storage slot of its own, which
+[ERC-7562](./eip-7562.md) allows.
 
 ## Rationale
 
@@ -182,6 +195,15 @@ signature is long, and that is acceptable for an operation that should almost ne
 **Why a failed call still rolls.** If the account reverted, the published signature would remain valid
 for the same sequence number, and anyone could replay it later under conditions where the call succeeds.
 
+**Why a rule for validation that cannot write.** Rule 3 assumes that the step which checks the signature
+can store the next key. A frame transaction of [EIP-8141](./eip-8141.md), a draft, validates in a frame
+that is read-only,
+and a shared key registry answers a question and changes nothing. In both the key change is a separate
+step, and a step can fail, be part of a batch that is undone, or be given too little gas. The reference
+implementation got the conditions wrong twice before its tests caught them: a key-change step that carried
+value reverted and left the signed key in force, and a mode number changed its meaning between two
+releases of the draft. The rule states the property and leaves the conditions to each format.
+
 **Why not ERC-1271.** An application that asks for a signature expects to be able to ask again. A
 one-time key cannot give that. Applications can use on-chain approvals instead, which roll the key like
 any other action.
@@ -196,15 +218,111 @@ The interface adds functions and does not change any existing standard. An ERC-4
 it remains an ERC-4337 account. Applications that rely on ERC-1271 will not work with the rolling key;
 that is intended.
 
+## Test Cases
+
+An account that follows this document passes at least these:
+
+* a signature made for another chain, another account, another sequence number or another kind of action
+  is rejected;
+* a valid signature presented with a next key other than the signed one is rejected;
+* an action whose call fails leaves the next key in force and the sequence number increased;
+* an action relayed with less gas than its signed floor reverts and changes neither;
+* `isValidSignature` does not accept a signature by the rolling key;
+* `recover` succeeds when sent by an address that holds no key, increases the sequence number and emits
+  `Recovered`, and an action signed before it no longer verifies.
+
+A wallet that follows it passes at least these:
+
+* asked twice to sign one message, it returns the same bytes;
+* asked to sign a second message for the same sequence number, it uses another one-time key, and when
+  none is left it refuses;
+* restored from its seeds, it refuses to sign until a recovery has installed a new key;
+* it refuses to sign when the chain is behind its record, and when the key in force is not one of its own.
+
 ## Reference Implementation
 
-`src/accounts/RollingAccount.sol` in this repository, with `RollingAccount4337.sol` for ERC-4337 and
-`RollingAccountClone.sol` for cheap per-user instances. The key is the root of a Merkle tree of four
-target-sum Winternitz keys, the recovery key is FORS, both over keccak256. The wallet rules are
-implemented by the `wallet-*` commands of the signer in `signer/`, including the split of a tree's leaves
-between two devices. Rules 1 to 4 and 8 are checked symbolically for every answer a verifier could give
-(`docs/FORMAL.md`). A live instance is described in
-`docs/TESTNET.md`.
+A minimal account that follows rules 1 to 4 and 8, with the signature scheme left abstract. It shows the
+order of the steps and is not the implementation the figures below were measured on.
+
+```solidity
+abstract contract RollingKeyAccount is IRollingKeyAccount {
+    bytes32 private constant CALL_TAG = keccak256("RollingKeyAccount.call");
+    bytes32 private constant RECOVER_TAG = keccak256("RollingKeyAccount.recover");
+
+    bytes32 private _key;
+    uint64 private _sequence;
+
+    error BadSignature();
+    error InsufficientGas();
+
+    /// Whether `signature` signs `message` under `key`, by a one-time key bound to `sequence` (rule 6).
+    function _verify(bytes32 key, uint64 sequence, bytes32 message, bytes calldata signature)
+        internal
+        view
+        virtual
+        returns (bool);
+
+    /// Whether `signature` signs `message` under the recovery key, whose scheme needs no state (rule 7).
+    function _verifyRecovery(bytes32 message, bytes calldata signature) internal view virtual returns (bool);
+
+    function keyState() external view returns (bytes32 key, uint64 sequence) {
+        return (_key, _sequence);
+    }
+
+    /// Rules 1 and 2: the next key, the chain, the account, the sequence number and the kind of action.
+    function callDigest(address to, uint256 value, bytes calldata data, bytes32 nextKey, uint256 gasFloor)
+        public
+        view
+        returns (bytes32)
+    {
+        return keccak256(
+            abi.encode(CALL_TAG, block.chainid, address(this), _sequence, to, value, keccak256(data), nextKey, gasFloor)
+        );
+    }
+
+    function execute(
+        address to,
+        uint256 value,
+        bytes calldata data,
+        bytes32 nextKey,
+        uint256 gasFloor,
+        bytes calldata signature
+    ) external payable returns (bool success, bytes memory result) {
+        bytes32 message = callDigest(to, value, data, nextKey, gasFloor);
+        if (!_verify(_key, _sequence, message, signature)) revert BadSignature();
+        // Rule 3: the key rolls before any external call.
+        _key = nextKey;
+        ++_sequence;
+        // Rule 4, second part: the call gets the gas the owner signed for, or nothing happens at all.
+        if (gasleft() < gasFloor) revert InsufficientGas();
+        // Rule 4: a call that fails does not undo the roll.
+        (success, result) = to.call{value: value}(data);
+    }
+
+    function recoverDigest(bytes32 newKey) public view returns (bytes32) {
+        return keccak256(abi.encode(RECOVER_TAG, block.chainid, address(this), _sequence, newKey));
+    }
+
+    /// Rule 8: anyone may send it.
+    function recover(bytes32 newKey, bytes calldata signature) external {
+        if (!_verifyRecovery(recoverDigest(newKey), signature)) revert BadSignature();
+        emit Recovered(_sequence, newKey);
+        _key = newKey;
+        ++_sequence;
+    }
+}
+```
+
+The author's full implementation is the `rolling-xmss` project. Its key is the root of a Merkle tree of
+four target-sum Winternitz keys and its recovery key is FORS, both over keccak256. It has an ERC-4337
+account, a clone factory for per-user instances, an account for frame transactions, and two wallets that
+implement rules 11 to 16: a command-line signer, which can also split the one-time keys of every sequence
+number between two devices, and a page that signs in a browser tab. Rules 1 to 4 and 8 are checked
+symbolically for every answer a verifier could give, and the account has sent user operations on Sepolia
+through two public bundlers.
+
+As the sender of an EIP-8141 frame transaction, on the executable specification of that draft's devnet, the
+same account pays 70,722 gas for a transaction with one call.
 
 Measured cost of following these rules, whole transactions with an empty inner call:
 
@@ -253,4 +371,4 @@ audited, and the security analysis of the reference scheme is the author's readi
 
 ## Copyright
 
-Copyright and related rights waived via CC0.
+Copyright and related rights waived via [CC0](../LICENSE.md).

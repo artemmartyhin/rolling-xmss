@@ -115,6 +115,7 @@ CLAIMS = [
     ("docs/ERC-DRAFT.md", "| user operation through EntryPoint", both(OPS)),
     ("docs/ERC-DRAFT.md", "| the same from a minimal ECDSA account", both(OPS_ECDSA)),
     ("docs/ERC-DRAFT.md", "| recovery,", ["old:" + FORS_SIG] + both(RECOVER)),
+    ("docs/ERC-DRAFT.md", "same account pays", ["frames:call"]),
     ("docs/TESTNET.md", "| `recover` with the stateless key, 3,352-byte", ["old:" + FORS_SIG, "new:" + RECOVER]),
     ("frames/README.md", "| proof, validation, roll, one call to a contract",
      ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
