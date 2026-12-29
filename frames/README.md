@@ -153,7 +153,7 @@ was wrong twice. Both are fixed; they are recorded here because they are the arg
 | `frames/keystore/KeystoreWallet.yul`, `.bin` | a wallet with its keys in the Keystore and no code about one-time keys, 143 bytes |
 | `script/KeystoreFixture.s.sol`, `frames/keystore/fixture.json`, `frames/keystore/test_rolling_key_keystore.py` | 25 transactions of that wallet for the executable specification |
 | `frames/keystore/test_rolling_slot_keystore.py` | 20 transactions of the same wallet with the key in the authenticator's storage |
-| `test/unit/KeystoreKey.t.sol`, `test/unit/KeystoreSlotKey.t.sol` | 6 and 5 tests of what a local EVM can run of the two: the calls of a key change and the storage slots the specification tests write |
+| `test/unit/KeystoreKey.t.sol`, `test/unit/KeystoreSlotKey.t.sol` | 6 and 6 tests of what a local EVM can run of the two: the calls of a key change and the storage slots the specification tests write |
 | `tools/build_yul.py` | rebuilds the `.bin` files from the Yul sources |
 | `tools/frame_opcodes.py` | checks that the frames-only account, and the contracts of `frames/keystore/`, contain none of the opcodes the public mempool forbids in a sender's `VERIFY` frame, and counts the storage reads of the authenticator that has them |
 
@@ -415,6 +415,15 @@ What this does not show:
 * **A row under the next id.** If the account already has one, `addSigner` reverts and the key that signed
   stays. Code in a Keystore call may not call the Keystore, so the authenticator cannot look; the signer has
   to keep its ids apart, and one that derives each tree from its seed and the tree number does.
+* **A row that is removed and added again.** With the key in the authenticator's storage, `removeSigner`
+  does not touch that word: the Keystore does not tell an authenticator that a row is gone. A row added
+  again under the same id is answered for by the key that was left there. A wallet that retires a chain of
+  keys ends it with `roll(id, 0)`, or never uses the id again.
+* **Who else may write the word.** `RollingSlotAuthenticator` writes only the caller's own word. A node
+  cannot tell that from where the word is: another authenticator could keep words at the same kind of slot
+  and let anyone overwrite them, and with them the pending transactions of many senders. A mempool rule
+  that admits reads of an authenticator's storage has to know that the writes are restricted, from the
+  code of the authenticator or from a stake behind it. Neither is in the drafts.
 * **Recovery.** The stateless recovery key would be a second row with an authenticator of its own. Not
   built.
 

@@ -71,6 +71,21 @@ contract KeystoreSlotKeyTest is Test {
         assertEq(authenticator.keyOf(STRANGER, ID), NEXT);
     }
 
+    /// The Keystore does not tell the authenticator that a row is gone, so the key under its id stays, and a
+    /// row added again under the same id is answered for by that key. A wallet that retires a chain of keys
+    /// ends it with roll(id, 0), or never uses the id again.
+    function test_ARemovedRowLeavesItsKeyUntilTheChainIsEnded() public {
+        vm.startPrank(ACCOUNT);
+        keystore.addSigner(keccak256("another full key"), 0, address(authenticator));
+        keystore.removeSigner(ID);
+        assertEq(authenticator.keyOf(ACCOUNT, ID), KEY);
+
+        authenticator.roll(ID, bytes32(0));
+        keystore.addSigner(ID, 0, address(authenticator));
+        vm.stopPrank();
+        assertEq(authenticator.keyOf(ACCOUNT, ID), bytes32(0));
+    }
+
     /// The slot frames/keystore/test_rolling_slot_keystore.py places in the state: keccak256(account || id),
     /// the form ERC-7562 calls storage associated with the account.
     function test_TheKeyIsWhereTheSpecificationTestPutsIt() public view {
