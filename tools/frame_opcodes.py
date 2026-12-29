@@ -1,4 +1,4 @@
-"""Does the frames-only account contain an opcode the public mempool of EIP-8141 forbids?
+"""Do the contracts that run in a sender's VERIFY frame contain an opcode the public mempool of EIP-8141 forbids?
 
     python tools/frame_opcodes.py
 
@@ -15,6 +15,16 @@ executable is missed. The five configuration words at the end of the code are da
 Two rules are not opcodes and are not checked here. The account reads only its own storage: without a
 call it has no way to read another. It never reads FRAMEPARAM 0x0A, the execution gas used: the parameters
 it reads are written as constants in frames/RollingAccountFramesOnly.yul.
+
+The same walk covers the two contracts of frames/keystore/, built into frames/keystore/fixture.json,
+against the rules pull request 13031 of ethereum/EIPs proposes for a wallet that keeps its keys in the
+Keystore of EIP-8571. That text is not merged, so this part checks a proposal:
+
+  KeystoreWallet           may make one call, a STATICCALL to the Keystore, with GAS directly in front of it
+                           and nowhere else. That the call goes to the Keystore, about the account itself,
+                           is in the six lines of the source and is not checked here.
+  RollingKeyAuthenticator  runs inside that call, where only the Keystore may read storage: none of the
+                           opcodes above, and no SLOAD.
 """
 import json
 import os
@@ -32,6 +42,7 @@ FORBIDDEN = {
 }  # STATICCALL and GAS are allowed around a precompile call; the account has no use for one
 FRAME = {0xAA: "APPROVE", 0xB0: "TXPARAM", 0xB1: "FRAMEDATALOAD", 0xB3: "FRAMEPARAM", 0xB4: "HASCLAIM"}
 CONFIG_BYTES = 5 * 32
+SLOAD = {0x54: "SLOAD"}
 
 
 def instructions(code):
@@ -44,12 +55,12 @@ def instructions(code):
     return seen
 
 
-def report(name, code):
+def report(name, code, forbidden=FORBIDDEN, label="forbidden in a sender's VERIFY frame"):
     seen = instructions(code)
-    found = {FORBIDDEN[op]: n for op, n in sorted(seen.items()) if op in FORBIDDEN}
+    found = {forbidden[op]: n for op, n in sorted(seen.items()) if op in forbidden}
     print(f"{name}: {len(code):,} bytes of code, {sum(seen.values()):,} instructions")
     print("  frame opcodes:", ", ".join(f"{FRAME[op]} x{seen[op]}" for op in FRAME if op in seen) or "none")
-    print("  forbidden in a sender's VERIFY frame:", ", ".join(f"{k} x{n}" for k, n in found.items()) or "none")
+    print(f"  {label}:", ", ".join(f"{k} x{n}" for k, n in found.items()) or "none")
     return found
 
 
@@ -61,6 +72,16 @@ def main():
     found = report("RollingAccountFramesOnly", only[:-CONFIG_BYTES])
     if found:
         sys.exit("RollingAccountFramesOnly would be rejected by the public mempool")
+
+    keystore = json.load(open(os.path.join(ROOT, "frames", "keystore", "fixture.json"), encoding="utf-8"))
+    authenticator = bytes.fromhex(keystore["authenticatorCode"][2:])[: -2 * 32]
+    if report("RollingKeyAuthenticator", authenticator, {**FORBIDDEN, **SLOAD}):
+        sys.exit("RollingKeyAuthenticator does what code in a Keystore call may not")
+    wallet = bytes.fromhex(keystore["walletCode"][2:])[:-32]
+    found = report("KeystoreWallet", wallet, label="calls, reads of other accounts and of the block, GAS")
+    if found != {"GAS": 1, "STATICCALL": 1} or b"\x5a\xfa" not in wallet:
+        sys.exit("KeystoreWallet does more than one STATICCALL with GAS directly in front of it")
+    print("  the one STATICCALL has GAS directly in front of it: its Keystore call")
 
 
 if __name__ == "__main__":

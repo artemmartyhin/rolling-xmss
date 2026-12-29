@@ -17,6 +17,8 @@ Every figure below is produced by a test, not typed:
   native:<set>_<name>  the same two tables of frames/native/test_rolling_account_native.py for the
                  parameter set `l1` or `s160`, the account on a verifier built into a patched copy of
                  the specification; <set>_proof is the budget of its proof frame
+  keystore:<name>  the GAS and FRAME_GAS_USED tables, the proof budget and the state gas of a new row of
+                 frames/keystore/test_rolling_key_keystore.py: the key as a row of the Keystore of EIP-8571
   bench:<row>:<column>  a table row of bench/README.md; the column is `bytes`, `verify` or `with16`
 
 A claim names a file, a piece of text that picks the line, and the figures that line must carry. If a
@@ -144,6 +146,13 @@ CLAIMS = [
      ["native:s160_call", "native:s160_proof", "native:s160_verify", "native:s160_roll"]),
     ("README.md", "transaction then costs", ["native:l1_call", "native:s160_call"]),
     ("frames/README.md", "the roll uses", ["frames:roll"]),
+    ("frames/README.md", "| this account's own code, from the table at the top",
+     ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
+    ("frames/README.md", "| a row of the Keystore",
+     ["keystore:call", "keystore:hot_proof", "keystore:verify", "keystore:add", "keystore:remove",
+      "keystore:row_state"]),
+    ("frames/README.md", "what a new storage slot is charged at this commit", ["keystore:row_state"]),
+    ("README.md", "As a key type of the Keystore", ["keystore:call", "frames:call"]),
     ("bench/README.md", "Verification of a signature of this repository's default set costs", [f"bench:{L1}:verify"]),
     ("bench/README.md", "verifier found, Falcon-512, costs", [f"bench:{FALCON}:verify"]),
 ]
@@ -172,6 +181,21 @@ def frames_figures():
             found["hot_proof"] = ast.literal_eval(node.value)
         elif name == "RECOVERY_PROOF_GAS":
             found["recovery_proof"] = ast.literal_eval(node.value)
+    return found
+
+
+def keystore_figures():
+    """The tables of the test that keeps the key in the Keystore of EIP-8571."""
+    found = {}
+    names = {"HOT_PROOF_GAS": "hot_proof", "ROW_STATE_GAS": "row_state"}
+    for node in ast.parse(read("frames/keystore/test_rolling_key_keystore.py")).body:
+        target = node.target if isinstance(node, ast.AnnAssign) else getattr(node, "targets", [None])[0]
+        if not isinstance(target, ast.Name):
+            continue
+        if target.id in ("GAS", "FRAME_GAS_USED"):
+            found.update(ast.literal_eval(node.value))
+        elif target.id in names:
+            found[names[target.id]] = ast.literal_eval(node.value)
     return found
 
 
@@ -214,6 +238,7 @@ def main():
         "new-s160": snapshot("amsterdam", "s160"),
         "frames": frames_figures(),
         "native": native_figures(),
+        "keystore": keystore_figures(),
     }
     bench = bench_figures()
 

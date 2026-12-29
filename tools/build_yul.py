@@ -1,9 +1,9 @@
-"""Compile the two Yul files in frames/ and write the creation code next to them.
+"""Compile the Yul files under frames/ and write the creation code next to them.
 
     python tools/build_yul.py
 
-frames/FrameEnv.yul and frames/RollingAccountFramesOnly.yul use the frame opcodes of EIP-8141 as raw
-bytes, which forge does not compile, so their bytecode is committed as .bin files. This rebuilds the .bin
+frames/FrameEnv.yul, frames/RollingAccountFramesOnly.yul and the two files in frames/keystore/ use the
+frame opcodes of EIP-8141 as raw bytes, which forge does not compile, so their bytecode is committed as .bin files. This rebuilds the .bin
 files with the compiler forge has already downloaded (solc 0.8.28, `--strict-assembly --optimize`). CI runs
 it and fails if a committed file differs from what its source produces.
 """
@@ -14,7 +14,12 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VERSION = "0.8.28"
-SOURCES = ["FrameEnv", "RollingAccountFramesOnly"]
+SOURCES = [
+    "FrameEnv",
+    "RollingAccountFramesOnly",
+    "keystore/RollingKeyAuthenticator",
+    "keystore/KeystoreWallet",
+]
 
 
 def solc():
@@ -42,7 +47,7 @@ def solc():
 def main():
     compiler = solc()
     for source in SOURCES:
-        path = os.path.join(ROOT, "frames", source + ".yul")
+        path = os.path.join(ROOT, "frames", *source.split("/")) + ".yul"
         out = subprocess.run(
             [compiler, "--strict-assembly", "--optimize", "--bin", path], capture_output=True, text=True
         )
@@ -50,7 +55,7 @@ def main():
             sys.exit(out.stderr)
         lines = out.stdout.splitlines()
         code = lines[lines.index("Binary representation:") + 1].strip()
-        with open(os.path.join(ROOT, "frames", source + ".bin"), "w", encoding="utf-8", newline="\n") as f:
+        with open(path[:-4] + ".bin", "w", encoding="utf-8", newline="\n") as f:
             f.write(code)
         print(f"frames/{source}.bin  {len(code) // 2} bytes")
 

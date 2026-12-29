@@ -184,6 +184,15 @@ the same transaction then costs 57,292 gas with `l1` and 77,772 with `s160`. Bot
 transaction's bytes alone: the signature check, the validation and the key roll fit under it. See
 [frames/README.md](frames/README.md#if-the-scheme-were-built-in).
 
+As a key type of the Keystore of EIP-8571 the same transaction costs 189,537 gas, against 70,722 from the
+account's own code. The Keystore is a draft of one shared contract for the keys of every account, in which
+a new key type is meant to be one new contract, an authenticator, and no change to the account.
+`frames/keystore/` has that contract for this key and runs it with the EIP's reference Keystore and a
+143-byte wallet that has no code about one-time keys: the authenticator answers for a key only in a
+transaction that also replaces its row. It works, and the price is the Keystore's layout, where a new key
+is a new row and a new row is a new storage slot. See
+[frames/README.md](frames/README.md#as-a-key-type-of-the-keystore-eip-8571).
+
 ![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)
 
 ### Creating an account
@@ -253,6 +262,7 @@ Falcon-512, 2,420 for ML-DSA-44, 572 for this account.
 | `src/accounts/RollingAccount4337.sol` | the same account behind an ERC-4337 EntryPoint (v0.7) |
 | `src/accounts/RollingAccountClone.sol`, `src/factory/RollingAccountFactory.sol` | cheap per-user accounts: ERC-1167 clones with their parameters in the code |
 | `frames/RollingAccountFramesOnly.yul`, `src/accounts/RollingAccountFrames.sol`, `src/verifiers/`, `frames/` | experimental: the account as a sender of EIP-8141 frame transactions, where validation cannot write. A frames-only account in Yul, and the Solidity account with the frame path added. Both run on the executable specification of the Bogota devnet: 70,722 gas for a transaction with one call; see [frames/README.md](frames/README.md) |
+| `frames/keystore/`, `src/keystore/Keystore.sol`, `script/KeystoreFixture.s.sol` | an experiment on top of that: the key as a row of the Keystore of EIP-8571 (a draft), with an authenticator that insists on the key change and a wallet that knows nothing about it. Runs on the same specification |
 | `frames/native/`, `script/NativeFixture.s.sol` | an experiment on top of that: a patch that builds the signature check into the executable specification as a protocol verifier, and the test that measures the account on it. Not part of EIP-8141 |
 | `src/interfaces/IAccount.sol` | the ERC-4337 account interface |
 | `src/interfaces/IRollingKeyAccount.sol`, `docs/ERC-DRAFT.md` | a scheme-neutral interface for accounts with one-time keys, and a draft standard: what the account must bind and what a wallet must never do |

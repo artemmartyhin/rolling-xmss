@@ -147,8 +147,13 @@ was wrong twice. Both are fixed; they are recorded here because they are the arg
 | `frames/test_rolling_account_frames.py` | 15 frame transactions, each sent from both builds, and 2 for comparison, for the test framework of `ethereum/execution-specs` |
 | `frames/native/tsxmss-protocol-verifier.patch` | an experiment: the scheme as two protocol verifiers, for the executable specification at commit 4e1f4b2 |
 | `script/NativeFixture.s.sol`, `frames/native/fixture.json`, `frames/native/test_rolling_account_native.py` | the account on those verifiers: 7 transactions for `l1`, 8 for `s160`, and 2 for comparison |
-| `tools/build_yul.py` | rebuilds the two `.bin` files from the Yul sources |
-| `tools/frame_opcodes.py` | checks that the frames-only account contains none of the opcodes the public mempool forbids a sender |
+| `src/keystore/Keystore.sol` | the Keystore of EIP-8571, a draft: its reference implementation, copied unchanged |
+| `frames/keystore/RollingKeyAuthenticator.yul`, `.bin` | the key as a key type of that Keystore: answers for a key only in a transaction that also replaces its row |
+| `frames/keystore/KeystoreWallet.yul`, `.bin` | a wallet with its keys in the Keystore and no code about one-time keys, 143 bytes |
+| `script/KeystoreFixture.s.sol`, `frames/keystore/fixture.json`, `frames/keystore/test_rolling_key_keystore.py` | 25 transactions of that wallet for the executable specification |
+| `test/unit/KeystoreKey.t.sol` | 6 tests of what a local EVM can run of it: the Keystore calls of a key change and the storage slots the specification test writes |
+| `tools/build_yul.py` | rebuilds the `.bin` files from the Yul sources |
+| `tools/frame_opcodes.py` | checks that the frames-only account, and the two contracts of `frames/keystore/`, contain none of the opcodes the public mempool forbids in a sender's `VERIFY` frame |
 
 The `.bin` files are the output of
 
@@ -280,6 +285,94 @@ transfer and a call signed by another leaf of the tree, and checks that a damage
 of another message, a proof frame one gas short and, with `s160`, another seed are all invalid
 transactions. CI runs it for `l1`. The `s160` figures are written in the test and were filled once.
 
+## As a key type of the Keystore (EIP-8571)
+
+EIP-8571 is a draft of one shared contract, the Keystore, that holds the keys of every account as rows
+`id | config | authenticator`. An authenticator is a contract that verifies signatures of one key type and
+answers with the id of the key that signed. Two open pull requests to EIP-8141 build on it: 13031 lets a
+wallet call the Keystore from its `VERIFY` frame without losing the public mempool, and 13025 moves the keys
+of the default account into it. The aim of the draft is that a new key type is one new authenticator, with
+no change to the Keystore and none to the account's code.
+
+`frames/keystore/` holds that aim against a key that may sign once. The account is `KeystoreWallet`, 143
+bytes, the wallet of the example pull request 13031 adds to the EIP: it asks the Keystore which of its keys
+signed the transaction, and approves. It has no code about one-time keys. The Keystore is the reference
+implementation of the EIP, copied unchanged into `src/keystore/Keystore.sol`.
+
+    frame 0      PROOF   to the proof verifier, as above
+    frame 1      VERIFY  to the account, data authenticator | id
+    frame 2      SENDER  to the Keystore, addSigner(id of the next tree, 0, authenticator)
+    frame 3      SENDER  to the Keystore, removeSigner(id)
+    frame 4…     SENDER  the calls themselves
+
+The key in force is a row of the account, and its id is the claim key of the tree. `RollingKeyAuthenticator`
+answers with that id only if the transaction proves the claim and the two frames after validation replace
+the row. The rules are those the account's own roll frame has, applied to both frames: a `SENDER` frame to
+the Keystore, without value, with enough execution gas and, for the new row, enough state gas, outside any
+atomic batch, in a transaction without `ASSERT` frames. The row that is added has to be a full key, or the
+Keystore would refuse to let the old one go. And the authenticator answers only in the sender's own `VERIFY`
+frame, so the rows those two frames change are the rows of the account it is asked about. The property is
+the one the account has: **an accepted signature always removes the key that made it**, and here the
+account's code never hears of it.
+
+| One call, key replaced | Whole transaction | Proof frame | Validation | Key change |
+|---|---|---|---|---|
+| this account's own code, from the table at the top | 70,722 gas | 29,500 | 3,013 | 10,525 |
+| a row of the Keystore | 189,537 | 29,500 | 11,297 | 28,310 and 14,319, with 97,920 of state gas |
+
+So it works with a wallet that was not written for it, and it costs 2.7 times what the account's own code
+costs. Where the 118,815 gas go, by subtraction from the receipts:
+
+* **108,408 for the key change.** The two Keystore frames use 42,629 gas of execution and 97,920 of state
+  gas, and 21,616 come back as refunds: 11,616 for the row that is cleared and 10,000 for the counts, which
+  end at the value they had. The account's own roll costs 10,525.
+* **8,284 for validation.** The wallet calls the Keystore, the Keystore calls the authenticator and reads
+  the row.
+* **2,123 of intrinsic gas** for one more frame and longer frame data.
+
+The first line is the layout of the Keystore, not this key. A row is filed under its id and the id names the
+key, so a new key is a new storage slot: 97,920 gas, what a new storage slot is charged at this commit of
+the specification. It is charged in full although the transaction clears a slot of the same size and the
+account has one row before and after; state gas comes back only for a slot that is set and cleared within
+one transaction. For a key that is replaced now and then this is a one-off. A key that is replaced in every
+transaction pays it every time, and so would any hash-based key whose tree is not large enough to last.
+
+Even so the transaction costs less than half of the 513,009 gas of the leanSPHINCS account in the table at
+the top. That account keeps its key; through the Keystore it would pay the dearer validation and no key
+change. Not measured here.
+
+To repeat it, after the steps under "Running it on the executable specification":
+
+    forge script script/KeystoreFixture.s.sol          # writes frames/keystore/fixture.json
+    cd execution-specs
+    cp ../frames/keystore/test_rolling_key_keystore.py tests/bogota/eip8141_frame_transactions/
+    ROLLING_XMSS=<path of this repository> uv run fill --fork Bogota --output=fixtures-keystore \
+        tests/bogota/eip8141_frame_transactions/test_rolling_key_keystore.py
+
+The test sends a call, an ETH transfer and a call that reverts after the key change, and 22 transactions
+that must be invalid: a damaged signature, a key without a row, a claim under another verifier, another
+authenticator named, and eighteen in which the signature is good and the key change is missing, aimed
+elsewhere, in the wrong order, or not certain to take effect. With the authenticator's rules about the two
+frames switched off, seventeen of those become valid transactions; that was run once, by hand.
+
+What this does not show:
+
+* **Drafts on drafts.** EIP-8571 is read at commit `4289f36` of ethereum/EIPs (23 December 2026), and both
+  pull requests are open. The executable specification used here is older than all three: the Keystore is
+  an ordinary contract at a test address, and `KeystoreWallet` stands in for a default account that does
+  not exist in it.
+* **The public mempool.** By the text of pull request 13031 the wallet makes its one Keystore call and the
+  authenticator reads no storage, makes no call and never executes `GAS`; `tools/frame_opcodes.py` checks
+  those opcodes on the code as built. The proof frame still targets a contract verifier, which the mempool
+  does not carry, as in the section above.
+* **No signature of a bare hash.** `authenticate(hash, data)` answers zero, so this key type gives no
+  ERC-1271 signature and no ERC-4337 operation through the Keystore: a view call cannot remove a row.
+* **A row under the next id.** If the account already has one, `addSigner` reverts and the key that signed
+  stays. Code in a Keystore call may not call the Keystore, so the authenticator cannot look; the signer has
+  to keep its ids apart, and one that derives each tree from its seed and the tree number does.
+* **Recovery.** The stateless recovery key would be a second row with an authenticator of its own. Not
+  built.
+
 ## What the current text changes
 
 The text of the EIP on 23 December 2026 differs from the executable specification used here. Read, not run:
@@ -306,6 +399,11 @@ The text of the EIP on 23 December 2026 differs from the executable specificatio
   protocol increments is what spends the leaf. It costs a longer authentication path in every signature
   and a few leaves per nonce, because replacing a pending transaction signs the same nonce again. Not built
   here yet.
+* In the Keystore of EIP-8571 a key change is a new row, and a new row is a new storage slot. An account
+  that replaces its key in every transaction pays for one each time, 97,920 gas on this specification,
+  where its own code overwrites a slot. A row that could be changed in place, or state gas that comes back
+  when a transaction clears as much as it sets, would remove most of the difference measured above. Neither
+  is in the drafts, and neither is built here.
 * A 572-byte signature that verifies for 26,000 gas in the EVM cannot use the public mempool, and a
   7,740-byte one can. Whether pure-context contract verifiers under a gas cap could be admitted is the
   question this account has the most interest in.
