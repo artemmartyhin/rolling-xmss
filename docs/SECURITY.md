@@ -187,6 +187,24 @@ of a chosen message from 16 signatures in about 64,000 hashes. So reuse does not
 once, the way a missing checksum would, but each extra signature moves it there; an attacker willing
 to grind can already exploit fractions far below one in a thousand. The rule stays: never twice.
 
+### The same seeds on two chains
+
+Nothing in the scheme knows the chain. The tweak of every hash starts with the public seed, and the keys
+of tree `n` come from the seeds and `n` alone, so an account made from the same seeds on two chains has the
+same keys on both. The signed message contains the chain id, so the messages for one transaction number
+differ between the chains, and a leaf that signs on both has signed two messages. The factory makes the
+case easy to reach: the address depends on the first root, so the same address on two chains is the same
+first key.
+
+The wallet keeps one record and one transaction number per file. One file used for both chains picks
+another leaf for the second chain while one is left, and refuses when a chain is behind the number it has
+signed for. Two files made from the same seeds, one per chain, each look correct and reuse every leaf.
+Until the keys are derived per chain: **one pair of seeds, one chain.** The same holds for recovery. It
+replaces the key on the chain it runs on and nowhere else. An account that is not yet deployed on a chain
+can be deployed there by anyone, and whoever holds stolen seeds signs there with its first key. A recovery
+key shared between chains has one budget for all of them. Reported by `douglasborthwick-cry` in the
+discussion of ERC-8593, December 2026.
+
 ## 6. What was checked mechanically
 
 * `tools/ref_verify.py`: a second verifier written from `SPEC.md` alone, with its own Keccak-256, agrees
