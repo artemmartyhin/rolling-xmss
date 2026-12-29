@@ -16,7 +16,7 @@ Two rules are not opcodes and are not checked here. The account reads only its o
 call it has no way to read another. It never reads FRAMEPARAM 0x0A, the execution gas used: the parameters
 it reads are written as constants in frames/RollingAccountFramesOnly.yul.
 
-The same walk covers the two contracts of frames/keystore/, built into frames/keystore/fixture.json,
+The same walk covers the contracts of frames/keystore/, built into frames/keystore/fixture.json,
 against the rules pull request 13031 of ethereum/EIPs proposes for a wallet that keeps its keys in the
 Keystore of EIP-8571. That text is not merged, so this part checks a proposal:
 
@@ -25,6 +25,10 @@ Keystore of EIP-8571. That text is not merged, so this part checks a proposal:
                            is in the six lines of the source and is not checked here.
   RollingKeyAuthenticator  runs inside that call, where only the Keystore may read storage: none of the
                            opcodes above, and no SLOAD.
+  RollingSlotAuthenticator runs inside that call too and keeps the key in its own storage, so that text
+                           does not admit it. Checked here: none of the opcodes above, so it cannot call
+                           or read another account, and two SLOADs, one for validation and one for the
+                           view `keyOf`. That each reads keccak256(account || id) is in the source.
 """
 import json
 import os
@@ -77,6 +81,13 @@ def main():
     authenticator = bytes.fromhex(keystore["authenticatorCode"][2:])[: -2 * 32]
     if report("RollingKeyAuthenticator", authenticator, {**FORBIDDEN, **SLOAD}):
         sys.exit("RollingKeyAuthenticator does what code in a Keystore call may not")
+    slot = bytes.fromhex(keystore["slotAuthenticatorCode"][2:])[:-32]
+    if report("RollingSlotAuthenticator", slot, label="forbidden in a Keystore call, storage reads aside"):
+        sys.exit("RollingSlotAuthenticator does more in a Keystore call than read storage")
+    reads = instructions(slot).get(0x54, 0)
+    print(f"  SLOAD x{reads}: its own storage, which pull request 13031 does not let an authenticator read")
+    if reads != 2:
+        sys.exit("RollingSlotAuthenticator reads storage in more places than validation and keyOf")
     wallet = bytes.fromhex(keystore["walletCode"][2:])[:-32]
     found = report("KeystoreWallet", wallet, label="calls, reads of other accounts and of the block, GAS")
     if found != {"GAS": 1, "STATICCALL": 1} or b"\x5a\xfa" not in wallet:

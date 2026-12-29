@@ -19,6 +19,8 @@ Every figure below is produced by a test, not typed:
                  the specification; <set>_proof is the budget of its proof frame
   keystore:<name>  the GAS and FRAME_GAS_USED tables, the proof budget and the state gas of a new row of
                  frames/keystore/test_rolling_key_keystore.py: the key as a row of the Keystore of EIP-8571
+  slot:<name>    the same tables of frames/keystore/test_rolling_slot_keystore.py: the key in one word of
+                 the authenticator's own storage, behind a row that does not change
   bench:<row>:<column>  a table row of bench/README.md; the column is `bytes`, `verify` or `with16`
 
 A claim names a file, a piece of text that picks the line, and the figures that line must carry. If a
@@ -149,11 +151,20 @@ CLAIMS = [
     ("frames/README.md", "the roll uses", ["frames:roll"]),
     ("frames/README.md", "| this account's own code, from the table at the top",
      ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
-    ("frames/README.md", "| a row of the Keystore",
+    ("frames/README.md", "| a row of the Keystore |",
      ["keystore:call", "keystore:hot_proof", "keystore:verify", "keystore:add", "keystore:remove",
       "keystore:row_state"]),
     ("frames/README.md", "what a new storage slot is charged at this commit", ["keystore:row_state"]),
     ("README.md", "As a key type of the Keystore", ["keystore:call", "frames:call"]),
+    ("frames/README.md", "| one word of the authenticator",
+     ["slot:call", "slot:hot_proof", "slot:verify", "slot:roll"]),
+    ("frames/README.md", "| a row of the Keystore, replaced",
+     ["keystore:call", "keystore:hot_proof", "keystore:verify", "keystore:add", "keystore:remove",
+      "keystore:row_state"]),
+    ("frames/README.md", "| the account's own code, as above",
+     ["frames:call", "frames:hot_proof", "frames:verify", "frames:roll"]),
+    ("frames/README.md", "what it needs is a mempool rule that lets", ["slot:call"]),
+    ("README.md", "the key in one word of its own storage", ["slot:call"]),
     ("bench/README.md", "Verification of a signature of this repository's default set costs", [f"bench:{L1}:verify"]),
     ("bench/README.md", "verifier found, Falcon-512, costs", [f"bench:{FALCON}:verify"]),
 ]
@@ -185,11 +196,11 @@ def frames_figures():
     return found
 
 
-def keystore_figures():
-    """The tables of the test that keeps the key in the Keystore of EIP-8571."""
+def keystore_figures(test="test_rolling_key_keystore.py"):
+    """The tables of a test that keeps the key in the Keystore of EIP-8571, or behind it."""
     found = {}
     names = {"HOT_PROOF_GAS": "hot_proof", "ROW_STATE_GAS": "row_state"}
-    for node in ast.parse(read("frames/keystore/test_rolling_key_keystore.py")).body:
+    for node in ast.parse(read("frames/keystore/" + test)).body:
         target = node.target if isinstance(node, ast.AnnAssign) else getattr(node, "targets", [None])[0]
         if not isinstance(target, ast.Name):
             continue
@@ -240,6 +251,7 @@ def main():
         "frames": frames_figures(),
         "native": native_figures(),
         "keystore": keystore_figures(),
+        "slot": keystore_figures("test_rolling_slot_keystore.py"),
     }
     bench = bench_figures()
 

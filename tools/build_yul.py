@@ -2,7 +2,7 @@
 
     python tools/build_yul.py
 
-frames/FrameEnv.yul, frames/RollingAccountFramesOnly.yul and the two files in frames/keystore/ use the
+frames/FrameEnv.yul, frames/RollingAccountFramesOnly.yul and the three files in frames/keystore/ use the
 frame opcodes of EIP-8141 as raw bytes, which forge does not compile, so their bytecode is committed as .bin files. This rebuilds the .bin
 files with the compiler forge has already downloaded (solc 0.8.28, `--strict-assembly --optimize`). CI runs
 it and fails if a committed file differs from what its source produces.
@@ -18,6 +18,7 @@ SOURCES = [
     "FrameEnv",
     "RollingAccountFramesOnly",
     "keystore/RollingKeyAuthenticator",
+    "keystore/RollingSlotAuthenticator",
     "keystore/KeystoreWallet",
 ]
 

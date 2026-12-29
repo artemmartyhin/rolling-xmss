@@ -190,7 +190,9 @@ a new key type is meant to be one new contract, an authenticator, and no change 
 `frames/keystore/` has that contract for this key and runs it with the EIP's reference Keystore and a
 143-byte wallet that has no code about one-time keys: the authenticator answers for a key only in a
 transaction that also replaces its row. It works, and the price is the Keystore's layout, where a new key
-is a new row and a new row is a new storage slot. See
+is a new row and a new row is a new storage slot. A second authenticator leaves the row as it is and keeps
+the key in one word of its own storage: 83,800 gas with the same wallet and the same unchanged Keystore.
+What that one needs is a mempool rule the drafts do not have, for an authenticator that reads a slot. See
 [frames/README.md](frames/README.md#as-a-key-type-of-the-keystore-eip-8571).
 
 ![Gas for one call sent as an EIP-8141 frame transaction](docs/img/frames.png)

@@ -64,7 +64,7 @@ jobs:
           forge script script/NativeFixture.s.sol
           forge script script/KeystoreFixture.s.sol
           python3 tools/bench_chart.py
-          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/native/fixture.json frames/keystore/fixture.json frames/FrameEnv.bin frames/RollingAccountFramesOnly.bin frames/keystore/RollingKeyAuthenticator.bin frames/keystore/KeystoreWallet.bin docs/img
+          git diff --exit-code -- src/libraries/TSParams.sol signer/src/ts_params.rs test/vectors frames/fixture.json frames/native/fixture.json frames/keystore/fixture.json frames/FrameEnv.bin frames/RollingAccountFramesOnly.bin frames/keystore/RollingKeyAuthenticator.bin frames/keystore/RollingSlotAuthenticator.bin frames/keystore/KeystoreWallet.bin docs/img
 
       - name: What runs in the account's VERIFY frame contains no opcode the public mempool of EIP-8141 forbids a sender
         run: python3 tools/frame_opcodes.py
@@ -212,12 +212,12 @@ jobs:
           uv sync
           ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_rolling_account_frames.py
 
-      - name: The key as a row of the Keystore of EIP-8571, with a wallet that has no code about it
+      - name: The key as a key type of the Keystore of EIP-8571, as a row and as a word of the authenticator, with a wallet that has no code about it
         run: |
           forge script script/KeystoreFixture.s.sol
           cd execution-specs
-          cp ../frames/keystore/test_rolling_key_keystore.py tests/bogota/eip8141_frame_transactions/
-          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota --output=fixtures-keystore tests/bogota/eip8141_frame_transactions/test_rolling_key_keystore.py
+          cp ../frames/keystore/test_rolling_key_keystore.py ../frames/keystore/test_rolling_slot_keystore.py tests/bogota/eip8141_frame_transactions/
+          ROLLING_XMSS="$GITHUB_WORKSPACE" uv run fill --fork Bogota --output=fixtures-keystore tests/bogota/eip8141_frame_transactions/test_rolling_key_keystore.py tests/bogota/eip8141_frame_transactions/test_rolling_slot_keystore.py
 
       - name: An experiment, the signature check built into the specification as a protocol verifier
         run: |
