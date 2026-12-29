@@ -128,7 +128,8 @@ differ per account, such as a public seed, are exposed by functions the scheme d
 
 7. The account MUST have a recovery key, fixed at creation or replaceable only by itself, whose scheme
    needs no signer state: a signature is determined by the secret and the message. A few-time scheme
-   such as FORS qualifies. A one-time scheme does not.
+   such as FORS qualifies. A one-time scheme does not. The recovery scheme MUST NOT be weaker against a
+   quantum attacker than the scheme of the rolling key.
 8. `recover(newKey, signature)` MUST verify `signature` over `recoverDigest(newKey)`, which is bound as
    in rule 2, then store `newKey`, increase the sequence number by one and emit `Recovered`. It MUST be
    callable by anyone.
@@ -197,12 +198,12 @@ for the same sequence number, and anyone could replay it later under conditions 
 
 **Why a rule for validation that cannot write.** Rule 3 assumes that the step which checks the signature
 can store the next key. A frame transaction of [EIP-8141](./eip-8141.md), a draft, validates in a frame
-that is read-only,
-and a shared key registry answers a question and changes nothing. In both the key change is a separate
-step, and a step can fail, be part of a batch that is undone, or be given too little gas. The reference
-implementation got the conditions wrong twice before its tests caught them: a key-change step that carried
-value reverted and left the signed key in force, and a mode number changed its meaning between two
-releases of the draft. The rule states the property and leaves the conditions to each format.
+that is read-only, and a shared key registry answers a question and changes nothing. In both the key
+change is a separate step, and a step can fail, be part of a batch that is undone, or be given too little
+gas. The reference implementation got the conditions wrong twice before its tests caught them: a
+key-change step that carried value reverted and left the signed key in force, and a mode number changed
+its meaning between two releases of the draft. The rule states the property and leaves the conditions to
+each format.
 
 **Why not ERC-1271.** An application that asks for a signature expects to be able to ask again. A
 one-time key cannot give that. Applications can use on-chain approvals instead, which roll the key like
@@ -211,6 +212,41 @@ any other action.
 **What this does not cover.** Accounts with one long-lived Merkle tree and a leaf counter are stateful
 too, and rules 5 and 11 to 16 apply to them unchanged with the leaf index in place of the sequence
 number. Their key does not roll, so rules 1 and 3 do not apply. Stateless schemes need none of this.
+
+### Relation to other proposals
+
+Several proposals in progress touch the same accounts. This document does not replace any of them.
+
+**Chained Winternitz One-Time Keys** (ethereum/ERCs pull request 2347) fixes one scheme byte for byte,
+with a single Winternitz key per step, and requires that every signed message commits to the next key.
+Rules 1 to 3 and 5 here state the same discipline without fixing a scheme. The two differ on what
+happens to an operation that never lands. That proposal keeps one key per step, gives every signature a
+deadline and lets anyone retire the key after it. This document also allows a key that commits to
+several one-time keys of one sequence number (rule 6): a replaced operation costs one of them and
+nothing has to be waited for. That proposal's rationale counts an on-chain record of the used keys
+among the costs of committing to several. No such record is needed when the keys belong to one
+sequence number, because accepting any of them replaces them all. It also differs on recovery. There a
+second authority, which may be a classical key, starts a delayed replacement. Here the recovery key is
+checked by the account, needs no signer state and is no weaker than the rolling key (rule 7).
+
+**Post-Quantum Account Facts** (ethereum/ERCs pull request 2327) defines a read-only interface through
+which an account states its scheme, its key commitment, its key index and every classical key that can
+act on it. `keyState` returns the same commitment and index, and an account can expose both interfaces.
+That proposal recommends a small Merkle root of one-time keys for operations that can expire.
+`signaturesPerKey` tells a wallet how many such keys it has, and rules 6 and 13 say how they are used.
+
+**Key derivation and signer state.** [ERC-8499](./eip-8499.md) specifies how a wallet derives
+post-quantum keys from a recovery phrase, and its note on stateful keys requires the signer to store
+its state before releasing a signature and to start a new instance after a restore from the phrase
+alone. Rules 11, 12 and 15 agree with it. Rules 13, 14 and 16 add what follows from the account holding
+the sequence number: which one-time key signs a replaced operation, what the wallet does when the chain
+and its record disagree, and how two devices share one account.
+
+**Validator keys.** [EIP-8559](./eip-8559.md) defines a file that carries the record of used one-time
+keys of a leanXMSS validator key between signers. A verifier there accepts a signature by any one-time
+key, so the record is the whole protection. An account can ask more of the chain: under rule 6 it
+refuses a one-time key that does not belong to the current sequence number, so a signer that lost its
+record can misuse the keys of one sequence number and no others, and rule 15 sends it to recovery.
 
 ## Backwards Compatibility
 
@@ -338,7 +374,8 @@ Measured cost of following these rules, whole transactions with an empty inner c
 **Key reuse cannot be prevented on chain.** If a signer breaks rules 11 to 16, two signatures by one
 one-time key exist and the account cannot know. For the reference scheme this was measured: two or four
 signatures by one key did not yield a forgery in about a thousand attempts each, eight did in
-1 to 3% of attempts and sixteen in a quarter to a third, depending on the parameter set. Reuse is never safe; these figures only say how fast it fails.
+1 to 3% of attempts and sixteen in a quarter to a third, depending on the parameter set. Reuse is never
+safe; these figures only say how fast it fails.
 
 **Front-running.** Anyone can submit a signed action or a signed recovery. That is harmless because the
 message fixes what happens, the gas the call is given included (rule 4). A wallet MUST NOT sign two
