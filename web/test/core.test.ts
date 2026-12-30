@@ -36,6 +36,23 @@ test('the recovery key and its signature are those of the command line signer', 
   assert.equal(hex(sig), signer('fors-sign', hex(sk), hex(ps), hex(msg)))
 })
 
+test('the secrets of a chain and of an account are those of the command line signer', async () => {
+  const c = await core()
+  const sk = filled(32, 0x11)
+  const account = filled(20, 0x66)
+  for (const chainId of [1n, 11155111n, (1n << 32n) + 1n]) {
+    const [chainSecret, pubSeed, accountSecret] = signer('ts-chain', hex(sk), chainId, hex(account)).split(/\s+/)
+    const mine = c.chainSecret(sk, chainId)
+    assert.equal(hex(mine), chainSecret)
+    assert.equal(hex(c.chainPubSeed(mine)), pubSeed)
+    assert.equal(hex(c.accountSecret(mine, account)), accountSecret)
+  }
+  assert.notEqual(hex(c.chainSecret(sk, 1n)), hex(c.chainSecret(sk, 2n)))
+  assert.throws(() => c.chainSecret(sk, 0n), /not a chain id/)
+  assert.throws(() => c.chainSecret(sk, 1n << 64n), /not a chain id/)
+  assert.throws(() => c.accountSecret(c.chainSecret(sk, 1n), account.slice(1)), /expected 20 bytes/)
+})
+
 test('the module refuses what the signer refuses, and wrong sizes', async () => {
   const c = await core()
   const sk = filled(32, 0x11)

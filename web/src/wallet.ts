@@ -15,6 +15,13 @@
  *   - storage that reports success before the data is on disk. `Store.save` must resolve only when the
  *     state is durable; see IndexedDbStore.
  *
+ * A wallet belongs to one chain and to one account on it. The chain id goes into the derivation of
+ * everything it signs with, and the account's address into every tree after the first, exactly as in
+ * the command line signer: the same seeds used for another chain or another account have other keys
+ * there. The first tree, the public seed and the recovery key cannot take the address in, because the
+ * address is computed from them. A wallet stored before this was so (version 1) keeps the keys it has,
+ * which come from its seeds alone, and has to stay with the one account on the one chain it was made for.
+ *
  * A backup put back is read for its seeds only. What it says about which keys have signed may be out
  * of date, so `Wallet.restore` treats every key of the transaction in hand as spent, as the command
  * line signer does: the wallet signs again once the account has moved to the next transaction.
@@ -26,7 +33,8 @@
 import type { Bytes, Core } from './core'
 
 export interface WalletFile {
-  version: 1
+  /** 1: the keys come from the seeds alone. 2: they are made for `chainId`, and after the first tree for `account`. */
+  version: 1 | 2
   /** Parameter set the keys were made for. Signing with another one would produce garbage. */
   profile: string
   height: number
@@ -34,8 +42,18 @@ export interface WalletFile {
   hotSeed: string
   /** Secret seed of the recovery key, hex. */
   recoverySeed: string
-  /** Public seed, hex. Shared by the hot keys and the recovery key. */
+  /**
+   * Public seed of the account, hex. Shared by the hot keys and the recovery key. In version 2 it is
+   * derived from the hot seed and the chain id, and the copy here must equal what they give.
+   */
   pubSeed: string
+  /** Version 2: the chain the keys are made for. */
+  chainId?: number
+  /**
+   * Version 2: the account the wallet signs for, `0x` and 40 lower-case hex digits. Recorded once,
+   * before the first signature.
+   */
+  account?: string
   /** Transaction number the entries of `signed` belong to, decimal. */
   nonce: string
   /**
@@ -68,6 +86,8 @@ function unhex(s: string, len: number, what: string): Bytes {
   return Uint8Array.from({ length: len }, (_, i) => parseInt(s.slice(2 * i, 2 * i + 2), 16))
 }
 const same = (a: Bytes, b: Bytes) => a.length === b.length && a.every((x, i) => x === b[i])
+const isChainId = (id: unknown): id is number => Number.isSafeInteger(id) && (id as number) > 0
+const isAccount = (a: unknown): a is string => typeof a === 'string' && /^0x[0-9a-f]{40}$/.test(a)
 /** A key as the account stores it: left-aligned in 32 bytes. */
 const word = (key: Bytes) => Uint8Array.from({ length: 32 }, (_, i) => key[i] ?? 0)
 
@@ -80,38 +100,58 @@ export interface Signed {
 }
 
 export class Wallet {
+  /** The account this wallet signs for, once it is recorded. */
+  private boundTo: string | undefined
+  /** Secret behind every tree after the first: made for `boundTo`. */
+  private accountSecret: Bytes | undefined
+  /** While a backup is being put back: the state that is not in the store yet. */
+  private pending: WalletFile | undefined
+
   private constructor(
     readonly core: Core,
     private readonly store: Store,
     readonly height: number,
+    /** The chain the keys are made for. Undefined in a wallet whose keys come from its seeds alone. */
+    readonly chainId: number | undefined,
     readonly pubSeed: Bytes,
-    private readonly hotSeed: Bytes,
-    private readonly recoverySeed: Bytes,
+    /** What `hotSeed` and `recoverySeed` hold in the stored state, to tell one wallet from another. */
+    private readonly seeds: string,
+    /** The hot seed's secret for the chain, or the hot seed itself without a chain. Behind the first tree. */
+    private readonly hotSecret: Bytes,
+    private readonly recoverySecret: Bytes,
   ) {}
+
+  /** The account this wallet signs for: undefined until `bind`, and always in a wallet without a chain. */
+  get account(): string | undefined {
+    return this.boundTo
+  }
 
   /** Keys a tree has: the different messages that can be signed for one transaction number. */
   get capacity(): number {
     return 1 << this.height
   }
 
-  /** Make a wallet with fresh seeds. Refuses if the store already holds one. */
+  /** Make a wallet for chain `chainId` with fresh seeds. Refuses if the store already holds one. */
   static async create(
     core: Core,
     store: Store,
-    options: { height?: number; random?: (length: number) => Bytes } = {},
+    options: { chainId: number; height?: number; random?: (length: number) => Bytes },
   ): Promise<Wallet> {
     const height = options.height ?? 2
     if (!Number.isInteger(height) || height < 0 || height > core.maxHeight) {
       throw new WalletError(`tree height must be between 0 and ${core.maxHeight}`)
     }
+    if (!isChainId(options?.chainId)) throw new WalletError('a wallet is made for one chain: it needs the chain id')
     const random = options.random ?? ((n: number) => crypto.getRandomValues(new Uint8Array(n)))
+    const hotSeed = random(32)
     const file: WalletFile = {
-      version: 1,
+      version: 2,
       profile: core.profile,
       height,
-      hotSeed: hex(random(32)),
+      hotSeed: hex(hotSeed),
       recoverySeed: hex(random(32)),
-      pubSeed: hex(random(core.seedLen)),
+      pubSeed: hex(core.chainPubSeed(core.chainSecret(hotSeed, BigInt(options.chainId)))),
+      chainId: options.chainId,
       nonce: '0',
       signed: [],
       recoverySigned: [],
@@ -134,23 +174,31 @@ export class Wallet {
    * `chainOf` is asked for the account's transaction number and the key in force, for the wallet these
    * seeds give. The wallet derives its own key for that number and refuses unless the two are equal,
    * so that a backup of another account, or of an account since moved to somebody else's key, is not
-   * taken for a working wallet.
+   * taken for a working wallet. It is also where the wallet learns its account: `toRollingAccount`
+   * calls `bind`.
+   *
+   * A backup of a wallet made for a chain is put back for that chain, or for `options.chainId` if that
+   * is given. On another chain the same seeds have other keys and another account, and the account
+   * recorded in the backup is not carried over. A backup of version 1 names no chain and comes back as
+   * it was, with the keys its account already holds.
    */
   static async restore(
     core: Core,
     store: Store,
     backup: unknown,
     chainOf: (wallet: Wallet) => Promise<{ nonce: bigint; key: Bytes }>,
+    options: { chainId?: number } = {},
   ): Promise<Wallet> {
     const b = backup as Partial<WalletFile> | null
-    if (typeof b !== 'object' || b === null || b.version !== 1 || typeof b.profile !== 'string') {
+    const versioned = typeof b === 'object' && b !== null && (b.version === 1 || b.version === 2)
+    if (!versioned || typeof b.profile !== 'string') {
       throw new WalletError('this is not a backup of a rolling-xmss wallet')
     }
     for (const field of ['hotSeed', 'recoverySeed', 'pubSeed'] as const) {
       if (typeof b[field] !== 'string') throw new WalletError('this is not a backup of a rolling-xmss wallet')
     }
     const file: WalletFile = {
-      version: 1,
+      version: b.version as 1 | 2,
       profile: b.profile,
       height: b.height as number,
       hotSeed: b.hotSeed as string,
@@ -161,7 +209,22 @@ export class Wallet {
       // What the recovery key had signed by the time of the backup: at least that much is used up.
       recoverySigned: Array.isArray(b.recoverySigned) ? b.recoverySigned.filter((m) => /^[0-9a-f]{64}$/.test(String(m))) : [],
     }
+    if (file.version === 2) {
+      if (!isChainId(b.chainId)) throw new WalletError('this backup does not say which chain its keys are for')
+      if (options.chainId !== undefined && !isChainId(options.chainId)) throw new WalletError('that is not a chain id')
+      file.chainId = options.chainId ?? b.chainId
+      if (file.chainId === b.chainId) {
+        if (isAccount(b.account)) file.account = b.account
+      } else {
+        // Other keys on the other chain, starting with the public seed, and the recovery key of that
+        // chain has signed nothing yet.
+        const seed = unhex(file.hotSeed, 32, 'secret seed')
+        file.pubSeed = hex(core.chainPubSeed(core.chainSecret(seed, BigInt(file.chainId))))
+        file.recoverySigned = []
+      }
+    }
     const wallet = Wallet.from(core, store, file)
+    wallet.pending = file
     const chain = await chainOf(wallet)
     if (!same(word(chain.key), word(wallet.root(chain.nonce)))) {
       throw new WalletError(
@@ -173,6 +236,7 @@ export class Wallet {
     return store.exclusive(async () => {
       if (await store.load()) throw new WalletError('there is a wallet here already; it will not be overwritten')
       await store.save(file)
+      wallet.pending = undefined
       return wallet
     })
   }
@@ -184,30 +248,90 @@ export class Wallet {
   }
 
   private static from(core: Core, store: Store, file: WalletFile): Wallet {
-    if (file.version !== 1) throw new WalletError(`unknown wallet format ${file.version}`)
+    if (file.version !== 1 && file.version !== 2) throw new WalletError(`unknown wallet format ${file.version}`)
     if (file.profile !== core.profile) {
       throw new WalletError(`this wallet was made for parameter set ${file.profile}, the signer is ${core.profile}`)
     }
     if (!Number.isInteger(file.height) || file.height < 0 || file.height > core.maxHeight) {
       throw new WalletError('stored tree height is damaged')
     }
-    return new Wallet(
-      core,
-      store,
-      file.height,
-      unhex(file.pubSeed, core.seedLen, 'public seed'),
-      unhex(file.hotSeed, 32, 'secret seed'),
-      unhex(file.recoverySeed, 32, 'recovery seed'),
-    )
+    const pubSeed = unhex(file.pubSeed, core.seedLen, 'public seed')
+    let hot = unhex(file.hotSeed, 32, 'secret seed')
+    let recovery = unhex(file.recoverySeed, 32, 'recovery seed')
+    if (file.version === 1) {
+      if (file.chainId !== undefined || file.account !== undefined) {
+        throw new WalletError('the stored wallet names a chain or an account, and its format has neither')
+      }
+    } else {
+      if (!isChainId(file.chainId)) throw new WalletError('stored chain id is damaged')
+      if (file.account !== undefined && !isAccount(file.account)) throw new WalletError('stored account is damaged')
+      hot = core.chainSecret(hot, BigInt(file.chainId))
+      recovery = core.chainSecret(recovery, BigInt(file.chainId))
+      if (!same(pubSeed, core.chainPubSeed(hot))) {
+        throw new WalletError('the stored public seed is not the one the seed gives for its chain: the wallet is damaged')
+      }
+    }
+    const wallet = new Wallet(core, store, file.height, file.chainId, pubSeed, `${file.hotSeed}|${file.recoverySeed}`, hot, recovery)
+    wallet.take(file.account)
+    return wallet
+  }
+
+  /** Remember the account, and with it the secret of every tree after the first. */
+  private take(account: string | undefined) {
+    if (account === undefined || this.boundTo === account) return
+    this.boundTo = account
+    this.accountSecret = this.core.accountSecret(this.hotSecret, unhex(account.slice(2), 20, 'account'))
+  }
+
+  /**
+   * Record the account this wallet signs for. It happens once and before the first signature: the
+   * record of what was signed is the record of one account on one chain, and every tree after the
+   * first is made for that account. `toRollingAccount` calls it with the address it computes.
+   *
+   * A wallet whose keys come from its seeds alone has nothing to record, and the call does nothing.
+   */
+  async bind(account: string): Promise<void> {
+    if (this.chainId === undefined) return
+    const wanted = account.toLowerCase()
+    if (!isAccount(wanted)) throw new WalletError('an account is an address: 20 bytes of hex')
+    const record = (file: WalletFile) => {
+      if (file.account !== undefined && file.account !== wanted) {
+        throw new WalletError(
+          `this wallet signs for account ${file.account}. A one-time key signs for one account: make another wallet for ${wanted}`,
+        )
+      }
+      const changed = file.account === undefined
+      file.account = wanted
+      return changed
+    }
+    if (this.pending) record(this.pending)
+    else {
+      await this.store.exclusive(async () => {
+        const file = await this.read()
+        if (record(file)) await this.store.save(file)
+      })
+    }
+    this.take(wanted)
+  }
+
+  /** The secret behind the tree of transaction `nonce`. */
+  private secretOf(nonce: bigint): Bytes {
+    if (this.chainId === undefined || nonce === 0n) return this.hotSecret
+    if (!this.accountSecret) {
+      throw new WalletError(
+        'this wallet does not know its account yet: every key after the first tree is made for one account. Call bind with its address',
+      )
+    }
+    return this.accountSecret
   }
 
   /** Root of the tree that signs transaction `nonce`: the key the account must hold at that number. */
   root(nonce: bigint): Bytes {
-    return this.core.root(this.hotSeed, this.pubSeed, this.height, nonce)
+    return this.core.root(this.secretOf(nonce), this.pubSeed, this.height, nonce)
   }
 
   recoveryKey(): Bytes {
-    return this.core.recoveryKey(this.recoverySeed, this.pubSeed)
+    return this.core.recoveryKey(this.recoverySecret, this.pubSeed)
   }
 
   /**
@@ -230,6 +354,9 @@ export class Wallet {
     if (msg.length !== 32) throw new WalletError('a message is 32 bytes')
     return this.store.exclusive(async () => {
       const file = await this.read()
+      if (this.chainId !== undefined && file.account === undefined) {
+        throw new WalletError('this wallet does not know its account yet, and it signs for one account only. Call bind with its address')
+      }
       let changed = this.sync(file, chainNonce)
       const nonce = BigInt(file.nonce)
 
@@ -257,7 +384,7 @@ export class Wallet {
           )
         }
         slot = file.signed.length
-        rho = this.core.rho(this.hotSeed, this.pubSeed, this.height, nonce, slot, msg)
+        rho = this.core.rho(this.secretOf(nonce), this.pubSeed, this.height, nonce, slot, msg)
         file.signed.push({ msg: m, rho: hex(rho) })
         changed = true
       } else {
@@ -267,7 +394,7 @@ export class Wallet {
       }
       // Nothing is signed unless this resolves. If it rejects, the key is not spent and not recorded.
       if (changed) await this.store.save(file)
-      const signature = this.core.sign(this.hotSeed, this.pubSeed, this.height, nonce, slot, msg, rho)
+      const signature = this.core.sign(this.secretOf(nonce), this.pubSeed, this.height, nonce, slot, msg, rho)
       return { signature, slot, spent }
     })
   }
@@ -307,7 +434,7 @@ export class Wallet {
         await this.store.save(file)
       }
       return {
-        signature: this.core.recoverySign(this.recoverySeed, this.pubSeed, msg),
+        signature: this.core.recoverySign(this.recoverySecret, this.pubSeed, msg),
         count: file.recoverySigned.length,
       }
     })
@@ -340,18 +467,23 @@ export class Wallet {
   }
 
   private async read(): Promise<WalletFile> {
-    const file = await this.store.load()
+    const file = this.pending ?? (await this.store.load())
     if (!file) throw new WalletError('the wallet is gone from storage')
     if (
       file.pubSeed !== hex(this.pubSeed) ||
-      file.hotSeed !== hex(this.hotSeed) ||
+      `${file.hotSeed}|${file.recoverySeed}` !== this.seeds ||
       file.height !== this.height ||
+      file.chainId !== this.chainId ||
+      (file.account !== undefined && !isAccount(file.account)) ||
+      (this.boundTo !== undefined && file.account !== this.boundTo) ||
       !/^\d+$/.test(file.nonce) ||
       !Array.isArray(file.signed) ||
       !Array.isArray(file.recoverySigned)
     ) {
       throw new WalletError('the wallet in storage is not the one that was opened')
     }
+    // Another tab may have recorded the account since this one opened the wallet.
+    this.take(file.account)
     return file
   }
 }

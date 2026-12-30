@@ -190,20 +190,44 @@ to grind can already exploit fractions far below one in a thousand. The rule sta
 ### The same seeds on two chains
 
 Nothing in the scheme knows the chain. The tweak of every hash starts with the public seed, and the keys
-of tree `n` come from the seeds and `n` alone, so an account made from the same seeds on two chains has the
-same keys on both. The signed message contains the chain id, so the messages for one transaction number
-differ between the chains, and a leaf that signs on both has signed two messages. The factory makes the
-case easy to reach: the address depends on the first root, so the same address on two chains is the same
-first key.
+of tree `n` come from the seeds and `n` alone. The signed message contains the chain id, so the messages
+for one transaction number differ between two chains, and a leaf that signs on both has signed two
+messages. The account's address is in the message as well, so the same holds for two accounts on one
+chain. The factory makes the first case easy to reach: the address depends on the first root, so the same
+address on two chains is the same first key. A record kept per chain does not help. Two wallet files made
+from the same seeds, one per chain, each look correct and reuse every leaf.
 
-The wallet keeps one record and one transaction number per file. One file used for both chains picks another
-leaf for the second chain while one is left, and refuses when a chain is behind the number it has signed
-for. Two files made from the same seeds, one per chain, each look correct and reuse every leaf. The
-account's address is in the message as well, so two accounts on one chain made from the same seeds reuse
-leaves in the same way. Until the keys are derived per chain and account: **one pair of seeds, one account
-on one chain.** The same holds for recovery. It replaces the key on the chain it runs on and nowhere else.
-An account that is not yet deployed on a chain can be deployed there by anyone, and whoever holds stolen
-seeds signs there with its first key. A recovery key shared between chains has one budget for all of them.
+So the wallets keep chains and accounts apart in the derivation, which is rule 17 of the ERC draft. A
+wallet is made for one chain and keeps one secret seed. From it:
+
+    chain secret    = keccak256(seed | "ts-chain" | chain id as a 32-byte word)
+    public seed     = keccak256(chain secret | "ts-pub-seed"), the first SEED_LEN bytes
+    account secret  = keccak256(chain secret | "ts-account" | address)
+
+The first tree comes from the chain secret and every later tree from the account secret. A recovery wallet
+signs with the chain secret of its own seed. The first tree, the public seed and the recovery key cannot
+depend on the address, because the factory computes the address from them. A hot wallet is told the
+address once, before it signs anything. It records it next to the chain id, under its integrity code, and
+refuses any other. The same seed on another chain has another public seed, other keys and another address,
+and nothing signed on one chain reveals a secret of the other. The command line signer and the wallet of
+the page derive the same values, and the tests of the page compare them.
+
+What this leaves:
+
+* Two accounts on one chain made from the same seed share the first tree, which is four one-time keys. A
+  wallet file signs for one account only. A second file made from the same seed for a second account on
+  the same chain would sign with those four keys as well, so: one seed, one account per chain.
+* A wallet file written before this derivation existed has keys that come from its two seeds alone. It
+  keeps working, `wallet-info` shows it as `chain none`, and for it the earlier rule stands: **one pair of
+  seeds, one account on one chain.**
+* Recovery replaces the key on the chain it runs on and nowhere else, and a stolen seed is stolen for
+  every chain it is used on. The recovery key is now a different key on each chain, with a budget of its
+  own there.
+* An address made on one chain can be created on another by anyone, with the first key of its original
+  chain. The wallet has no keys for that account there. The ERC draft describes how its owner takes it
+  over through the recovery key, to keys made for that chain and that address; the wallets here do not
+  have that flow yet.
+
 Reported by `douglasborthwick-cry` in the discussion of ERC-8593, December 2026.
 
 ## 6. What was checked mechanically

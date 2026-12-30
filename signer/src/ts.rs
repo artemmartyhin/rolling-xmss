@@ -39,6 +39,30 @@ pub fn epoch_keys(sk: &H, ps: &Seed, epoch: u32) -> (H, Seed) {
         keccak(&[ps, &e])[..SEED_LEN].try_into().unwrap(),
     )
 }
+/// The secret a wallet uses on chain `chain_id`, from the secret seed it keeps.
+///
+/// The signed message contains the chain id, so the messages of two chains differ, and a one-time key
+/// that existed on both would sign twice. One seed can stand behind accounts on several chains, so every
+/// chain gets a secret of its own, and with it its own chain starts, its own roots and its own public
+/// seed. The chain id is hashed as the 32-byte word the EVM gives it.
+pub fn chain_secret(sk: &H, chain_id: u64) -> H {
+    let mut id = [0u8; 32];
+    id[24..].copy_from_slice(&chain_id.to_be_bytes());
+    keccak(&[sk, b"ts-chain", &id])
+}
+/// The public seed of the account a hot wallet has on a chain, from its secret for that chain. Two
+/// chains then share no tweak either, so a hash value of one is never a target on the other.
+pub fn chain_pub_seed(chain_sk: &H) -> Seed {
+    keccak(&[chain_sk, b"ts-pub-seed"])[..SEED_LEN].try_into().unwrap()
+}
+/// The secret behind every key made once the account's address is known: all trees but the first.
+///
+/// The address is in the signed message like the chain id, so two accounts on one chain must not share
+/// a one-time key any more than two chains may. The first tree cannot take the address in, because the
+/// address is computed from its root; neither can the public seed or the recovery key.
+pub fn account_secret(chain_sk: &H, account: &[u8; 20]) -> H {
+    keccak(&[chain_sk, b"ts-account", account])
+}
 /// Where transaction number `nonce` lives for trees of height `h`: (epoch, tree index inside the epoch).
 pub fn locate(nonce: u64, h: u32) -> (u32, u32) {
     let shift = LOG_LIFETIME - h;
@@ -212,6 +236,27 @@ mod tests {
     }
     fn rho_of(sig: &[u8]) -> Rho {
         sig[4..CHAINS_OFF].try_into().unwrap()
+    }
+
+    /// One seed, two chains, two accounts: nothing secret and nothing public is shared.
+    #[test]
+    fn chains_and_accounts_get_keys_of_their_own() {
+        let sk = [1u8; 32];
+        let (a, b) = (chain_secret(&sk, 1), chain_secret(&sk, 11155111));
+        assert_ne!(a, b);
+        assert_ne!(a, sk);
+        assert_ne!(chain_pub_seed(&a), chain_pub_seed(&b));
+        assert_ne!(root(&a, &chain_pub_seed(&a), 2, 0), root(&b, &chain_pub_seed(&b), 2, 0));
+        // the chain id is hashed as a 32-byte word: 1 and 2^32 + 1 are different chains
+        assert_ne!(chain_secret(&sk, 1), chain_secret(&sk, (1 << 32) + 1));
+
+        let (x, y) = (account_secret(&a, &[0xaa; 20]), account_secret(&a, &[0xab; 20]));
+        assert_ne!(x, y);
+        assert_ne!(x, a);
+        // the same account address on another chain is another secret too
+        assert_ne!(x, account_secret(&b, &[0xaa; 20]));
+        // none of the derived secrets is a value the scheme derives from the same seed for itself
+        assert_ne!(a, epoch_keys(&sk, &[0u8; SEED_LEN], 1).0);
     }
 
     /// One signature gives a forger nothing: a digit string that is at least as large everywhere and

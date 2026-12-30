@@ -7,6 +7,10 @@
 //! What this crate adds is the mapping the wallet of the signer does in `wallet.rs`: transaction number
 //! `nonce` is signed by a leaf of tree `nonce`, in the epoch that `nonce` falls into.
 //!
+//! The secret a wallet hands in is the one for its chain, and after the first tree for its account:
+//! `rx_chain_secret`, `rx_chain_pub_seed` and `rx_account_secret` are the signer's own derivations of
+//! them, and the caller decides which secret belongs to which transaction, as `wallet.rs` does.
+//!
 //! What it leaves out, on purpose: files, randomness and state. Seeds come from the caller. Which
 //! leaves have signed what is the caller's to record, and to record BEFORE it asks for a signature:
 //! this code will sign any message with any leaf it is asked to.
@@ -221,6 +225,36 @@ pub unsafe extern "C" fn rx_verify(
 ) -> u32 {
     let sig = core::slice::from_raw_parts(sig, sig_len);
     hot_verify(&arr(ps), height, nonce, &arr(root), &arr(msg), sig) as u32
+}
+
+/// The secret a wallet uses on chain `chain_id`, from the secret seed it keeps, written to `out` (32
+/// bytes).
+///
+/// # Safety
+/// `sk` and `out` are 32 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn rx_chain_secret(sk: *const u8, chain_id: u64, out: *mut u8) -> u32 {
+    put(out, &ts::chain_secret(&arr(sk), chain_id))
+}
+
+/// The public seed of the account a hot wallet has on a chain, from its secret for that chain, written
+/// to `out` (public seed size).
+///
+/// # Safety
+/// `chain_sk` is 32 bytes, `out` a public seed.
+#[no_mangle]
+pub unsafe extern "C" fn rx_chain_pub_seed(chain_sk: *const u8, out: *mut u8) -> u32 {
+    put(out, &ts::chain_pub_seed(&arr(chain_sk)))
+}
+
+/// The secret behind every tree after the first, for the account at `account` (20 bytes), written to
+/// `out` (32 bytes).
+///
+/// # Safety
+/// `chain_sk` and `out` are 32 bytes, `account` is 20.
+#[no_mangle]
+pub unsafe extern "C" fn rx_account_secret(chain_sk: *const u8, account: *const u8, out: *mut u8) -> u32 {
+    put(out, &ts::account_secret(&arr(chain_sk), &arr(account)))
 }
 
 /// Recovery key of a recovery seed, written to `out` (hash value size).

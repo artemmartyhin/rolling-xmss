@@ -4,24 +4,31 @@
 
 const USAGE: &str = "\
 Stateful wallet. These are the commands to use for anything that touches a chain:
-  signer wallet-new <file> hot <height>                 new hot wallet with fresh random seeds; prints the public seed
-  signer wallet-new <file> recovery <pubSeed>           new recovery wallet: own secret, shared public seed
-  signer wallet-info <file>                             kind, public seed, height, transaction number, leaves
-  signer wallet-seed <file>                             the public seed
+  signer wallet-new <file> hot <height> <chainId>       new hot wallet for one chain, with a fresh random secret seed;
+                                                        prints the public seed of its account
+  signer wallet-new <file> recovery <chainId> <pubSeed> new recovery wallet for that chain: own secret, the account's public seed
+  signer wallet-bind <file> <account>                   record the account a hot wallet signs for, once its address is known.
+                                                        The wallet does not sign before, and every key after the first tree
+                                                        is made for that account
+  signer wallet-info <file>                             kind, chain, account, public seed, height, transaction number, leaves
+  signer wallet-seed <file>                             the public seed of the account
   signer wallet-root <file> [nonce]                     root of the hot tree of transaction `nonce`, or the recovery key
-  signer wallet-sign <file> <chainNonce> <msg32> [chainKey]
+  signer wallet-sign <file> <chainNonce> <msg32> [chainKey [chainId [account]]]
                                                         sign; the file is updated before the signature is printed.
-                                                        With chainKey, refuse unless it is the key this wallet derives
+                                                        With chainKey, refuse unless it is the key this wallet derives.
+                                                        With chainId and account, refuse unless the wallet is for them
   signer wallet-seal <file>                             encrypt the secret seed under a password
   signer wallet-split <file> <newFile>                  give half of the leaves of every tree to a second file, for a second device
   signer wallet-adopt <file> <chainNonce>               accept that the account moved without this wallet
   signer wallet-export <file>                           print what wallet-restore needs, the secret seed included. Write it down
-  signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce> <chainKey> whole
-  signer wallet-restore <file> hot <height> <skSeed> <pubSeed> <chainNonce> <chainKey> <leafFirst> <leafCount>
-  signer wallet-restore <file> recovery <skSeed> <pubSeed>
-                                                        rebuild a lost wallet from its seeds. chainNonce and chainKey are the
+  signer wallet-restore <file> hot <height> <skSeed> <chainId> <account> <chainNonce> <chainKey> whole
+  signer wallet-restore <file> hot <height> <skSeed> <chainId> <account> <chainNonce> <chainKey> <leafFirst> <leafCount>
+  signer wallet-restore <file> recovery <skSeed> <chainId> <pubSeed>
+                                                        rebuild a lost wallet from its secret seed. chainNonce and chainKey are the
                                                         account's keyState(); the last argument says whether the lost file owned
-                                                        whole trees or the leaves wallet-split gave it. `-` as skSeed asks for it
+                                                        whole trees or the leaves wallet-split gave it. `-` as skSeed asks for it.
+                                                        For a wallet made before keys were bound to a chain, write `unbound <pubSeed>`
+                                                        in place of `<chainId> <account>`, or `unbound` in place of `<chainId>`
   signer wallet-upgrade <file>                          give an integrity code to a file written before it existed
 A sealed wallet takes its password from SIGNER_PASSWORD, from the first line of SIGNER_PASSWORD_FILE, or from the terminal.
 
@@ -29,6 +36,8 @@ Raw keys, for tests and vectors. The secret seed is an argument and nothing is r
   signer ts-root <skSeed> <pubSeed> <height> <tree>     TS-XMSS root of tree k
   signer ts-sign <skSeed> <pubSeed> <height> <leaf> <msg32>
   signer ts-epoch <skSeed> <pubSeed> <epoch>            secret and public seed of an epoch, abi-encoded
+  signer ts-chain <skSeed> <chainId> [account]          what a wallet derives for a chain: its secret there, the public seed,
+                                                        and with an account the secret of every tree after the first; one per line
   signer fors-pk <skSeed> <pubSeed>                     the FORS recovery key
   signer fors-sign <skSeed> <pubSeed> <msg32>
   signer ts-vectors | fors-vectors | vectors [dir]      write ts.json, fors.json, or wots.json and xmss.json
@@ -194,6 +203,13 @@ fn run(a: &[String]) -> Result<(), Failure> {
             ))
         ),
         Some("fors-vectors") => fors_vectors(a.get(2).map(|s| s.as_str()).unwrap_or("test/vectors")),
+        Some("ts-chain") => {
+            let chain_sk = ts::chain_secret(&parse32(arg(2)?)?, args::parse_chain(arg(3)?)?);
+            println!("{}\n{}", hx(&chain_sk), hx(&ts::chain_pub_seed(&chain_sk)));
+            if let Some(account) = a.get(4) {
+                println!("{}", hx(&ts::account_secret(&chain_sk, &args::parse_address(account)?)));
+            }
+        }
         Some("ts-epoch") => {
             let (sk, ps, e) = (parse32(arg(2)?)?, parse_seed(arg(3)?)?, int(4)?);
             let (sk_e, ps_e) = ts::epoch_keys(&sk, &ps, e);

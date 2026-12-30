@@ -32,6 +32,13 @@ export interface Core {
   verify(pubSeed: Bytes, height: number, nonce: bigint, root: Bytes, msg: Bytes, sig: Bytes): boolean
   recoveryKey(sk: Bytes, pubSeed: Bytes): Bytes
   recoverySign(sk: Bytes, pubSeed: Bytes, msg: Bytes): Bytes
+
+  /** The secret a wallet uses on a chain, from the secret seed it keeps. Every chain has its own. */
+  chainSecret(sk: Bytes, chainId: bigint): Bytes
+  /** The public seed of the account a wallet has on a chain, from its hot secret for that chain. */
+  chainPubSeed(chainSecret: Bytes): Bytes
+  /** The secret behind every tree after the first, for the account at `account` (20 bytes). */
+  accountSecret(chainSecret: Bytes, account: Bytes): Bytes
 }
 
 type Exports = {
@@ -55,6 +62,9 @@ type Exports = {
   rx_verify(ps: number, height: number, nonce: bigint, root: number, msg: number, sig: number, len: number): number
   rx_recovery_key(sk: number, ps: number, out: number): number
   rx_recovery_sign(sk: number, ps: number, msg: number, out: number): number
+  rx_chain_secret(sk: number, chainId: bigint, out: number): number
+  rx_chain_pub_seed(chainSk: number, out: number): number
+  rx_account_secret(chainSk: number, account: number, out: number): number
 }
 
 /** Instantiate the module from its bytes (`rolling_xmss_core.wasm`). It imports nothing. */
@@ -192,6 +202,26 @@ export async function loadCore(wasm: BufferSource | Response | Promise<Response>
         ],
         recoverySignatureLength,
         ([s, p, m], out) => x.rx_recovery_sign(s!, p!, m!, out),
+      ).bytes
+    },
+
+    chainSecret(sk, chainId) {
+      if (chainId <= 0n || chainId >= 1n << 64n) throw new Error(`${chainId} is not a chain id this signer handles`)
+      return call([[sk, 32, 'secret seed']], 32, ([s], out) => x.rx_chain_secret(s!, chainId, out)).bytes
+    },
+
+    chainPubSeed(chainSecret) {
+      return call([[chainSecret, 32, 'secret of the chain']], seedLen, ([s], out) => x.rx_chain_pub_seed(s!, out)).bytes
+    },
+
+    accountSecret(chainSecret, account) {
+      return call(
+        [
+          [chainSecret, 32, 'secret of the chain'],
+          [account, 20, 'account address'],
+        ],
+        32,
+        ([s, a], out) => x.rx_account_secret(s!, a!, out),
       ).bytes
     },
   }

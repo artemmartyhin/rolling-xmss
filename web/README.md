@@ -52,6 +52,15 @@ recovery key moves the account there. `account.signRecovery()` signs that move a
 any address can send, and the page shows it with a button to copy it. The account has no key that could
 pay for that transaction itself, so somebody's ordinary address has to send it.
 
+The chain and the account are a fifth. The message a key signs contains the chain id and the account's
+address, so a one-time key that existed on two chains, or for two accounts, would sign twice with no
+record to notice it. `Wallet.create` takes a chain id and derives everything from the seeds and that id,
+the public seed included. `toRollingAccount` tells the wallet the address the factory computes, and every
+key after the first tree is derived for that address. The wallet refuses a client on another chain and
+a second account, and a backup restored for another chain is another wallet there, with another address.
+The derivation is the command line signer's, compiled into the module. A wallet stored by an earlier
+version of the page keeps its keys and its account, and its backup comes back as the same wallet.
+
 A tree has four keys, so a transaction can be signed again with other fees three times. The wallet
 follows the account's transaction number by one step at a time and reports anything else: a key on chain
 that it does not derive, or a number that moved without it.
@@ -86,7 +95,7 @@ import { IndexedDbStore, Wallet, loadCore, toRollingAccount } from './src'
 
 const core = await loadCore(fetch('rolling_xmss_core.wasm'))
 const store = new IndexedDbStore()
-const wallet = (await Wallet.open(core, store)) ?? (await Wallet.create(core, store))
+const wallet = (await Wallet.open(core, store)) ?? (await Wallet.create(core, store, { chainId: sepolia.id }))
 
 const client = createPublicClient({ chain: sepolia, transport: http() })
 const account = await toRollingAccount({ client, wallet, factoryAddress })
@@ -133,4 +142,5 @@ of the empty call. With `--restore <backup file>` it makes the wallet file from 
 `--recover <out file>` it signs a recovery and writes the calls to send, sending nothing itself.
 
 The tests check that a root, a signature and a recovery signature made by the module are byte for byte
-those of the command line signer for the same seeds.
+those of the command line signer for the same seeds, and that a wallet's keys are the ones that signer
+derives for the wallet's chain and account.

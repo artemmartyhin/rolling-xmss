@@ -12,6 +12,13 @@
 //!             signature reveals. The file only counts the different messages signed, because the key
 //!             weakens gradually once there are more than FORS_SIGS of them.
 //!
+//! A wallet belongs to one chain, and a hot wallet to one account on it. The chain id goes into the
+//! derivation of everything the file signs with, and the account's address into every hot tree after the
+//! first, so the same secret seed used for another chain or another account has other keys there. The
+//! first tree, the public seed and the recovery key cannot take the address in: the address is computed
+//! from them. A file written before this was so names neither a chain nor an account. Its keys come from
+//! its two seeds alone, and it has to stay with the one account on the one chain it was made for.
+//!
 //! What the file protects against, and what it does not:
 //!   * the secret seed can be sealed with a password (scrypt, then ChaCha20-Poly1305). An unsealed file
 //!     holds it in the clear, which is for tests only;
@@ -50,8 +57,15 @@ const SCRYPT_MAX_LOG_N: u8 = 20;
 const SCRYPT_R: u32 = 8;
 const SCRYPT_P: u32 = 1;
 
-/// Version of the file format this signer writes. Version 1 had no MAC.
-const FORMAT_VERSION: u32 = 2;
+/// Version of the file format this signer writes. Version 1 had no MAC; version 2 had no chain and no
+/// account, and no file of either can name one.
+const FORMAT_VERSION: u32 = 3;
+/// The first version whose files say which chain and which account their keys are for.
+const BOUND_VERSION: u32 = 3;
+
+/// What a hot wallet answers when it is asked for a key of its account before it knows the account.
+const NO_ACCOUNT: &str = "this wallet does not know its account yet. Run wallet-bind with the account's \
+     address: every key after the first tree is made for that account, and the wallet signs for no other";
 /// Tallest tree a wallet handles.
 const MAX_HEIGHT: u32 = 16;
 
@@ -74,12 +88,22 @@ pub struct Wallet {
     pub profile: String,
     /// "hot" or "recovery"
     pub kind: String,
+    /// Chain the keys of this file are made for. Absent in a wallet made before keys were bound to a
+    /// chain: there the keys come from the two seeds alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_id: Option<u64>,
+    /// hot, with a chain: the account this file signs for, as hex. Recorded once, before the first
+    /// signature. Every tree after the first is derived for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     /// The secret seed in the clear. Present only in an unsealed wallet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sk_seed: Option<String>,
     /// The secret seed under a password. Present only in a sealed wallet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<Sealed>,
+    /// The public seed of the account. A hot wallet with a chain derives it from its secret; the copy
+    /// here is what a sealed file can show without its password.
     pub pub_seed: String,
     pub height: u32,
     /// hot: transaction number the entries of `signed` belong to. recovery: unused.
@@ -151,6 +175,8 @@ fn unhex<const L: usize>(s: &str) -> Result<[u8; L], String> {
 }
 
 impl Wallet {
+    /// A wallet whose keys come from the two seeds alone, as every wallet's did before keys were bound
+    /// to a chain. It is here for the accounts that exist with such keys; `for_chain` makes a new one.
     pub fn new(kind: &str, height: u32, sk_seed: H, pub_seed: ts::Seed) -> Result<Wallet, String> {
         if kind != "hot" && kind != "recovery" {
             return Err("kind must be hot or recovery".into());
@@ -162,6 +188,8 @@ impl Wallet {
             version: FORMAT_VERSION,
             profile: ts::PROFILE.into(),
             kind: kind.into(),
+            chain_id: None,
+            account: None,
             sk_seed: Some(hx(&sk_seed)),
             secret: None,
             pub_seed: hx(&pub_seed),
@@ -176,7 +204,79 @@ impl Wallet {
         })
     }
 
-    /// Rebuild a wallet from its seeds when the state file is lost.
+    /// A wallet for chain `chain_id`. A hot wallet derives its public seed from its secret and the
+    /// chain, and `pub_seed` must be None. A recovery wallet takes the public seed of the account it is
+    /// the recovery key of.
+    pub fn for_chain(
+        kind: &str,
+        height: u32,
+        sk_seed: H,
+        pub_seed: Option<ts::Seed>,
+        chain_id: u64,
+    ) -> Result<Wallet, String> {
+        if chain_id == 0 {
+            return Err("0 is not a chain id".into());
+        }
+        let pub_seed = match (kind, pub_seed) {
+            ("hot", None) => ts::chain_pub_seed(&ts::chain_secret(&sk_seed, chain_id)),
+            ("hot", Some(_)) => return Err("a hot wallet derives its public seed from its secret and its chain".into()),
+            ("recovery", Some(seed)) => seed,
+            ("recovery", None) => return Err("a recovery wallet takes the public seed of its account".into()),
+            _ => return Err("kind must be hot or recovery".into()),
+        };
+        let mut w = Wallet::new(kind, height, sk_seed, pub_seed)?;
+        w.chain_id = Some(chain_id);
+        Ok(w)
+    }
+
+    /// Record the account this wallet signs for. It happens once and before the first signature: what
+    /// the file remembers is what was signed for one account on one chain, and every tree after the
+    /// first is derived for that account. Returns whether the file changed.
+    pub fn bind(&mut self, account: &[u8; 20]) -> Result<bool, String> {
+        if self.kind != "hot" {
+            return Err(
+                "only a hot wallet belongs to one account: the address is computed from the recovery key".into(),
+            );
+        }
+        if self.chain_id.is_none() {
+            return Err("the keys of this wallet come from its seeds alone, so there is no account to record".into());
+        }
+        let wanted = hx(account);
+        match &self.account {
+            None => {
+                self.account = Some(wanted);
+                Ok(true)
+            }
+            Some(mine) if *mine == wanted => Ok(false),
+            Some(mine) => Err(format!(
+                "this wallet signs for account {mine}. A one-time key signs for one account: make another \
+                 wallet for {wanted}"
+            )),
+        }
+    }
+
+    /// Refuse unless the caller is talking to the chain and the account this wallet is for. A wallet
+    /// whose keys come from its seeds alone knows neither and cannot object.
+    pub fn check_home(&self, chain_id: Option<u64>, account: Option<&[u8; 20]>) -> Result<(), String> {
+        if let (Some(mine), Some(theirs)) = (self.chain_id, chain_id) {
+            if mine != theirs {
+                return Err(format!(
+                    "the keys of this wallet are made for chain {mine}, not for chain {theirs}. Refusing to sign"
+                ));
+            }
+        }
+        if let (Some(mine), Some(theirs)) = (&self.account, account) {
+            if *mine != hx(theirs) {
+                return Err(format!(
+                    "this wallet signs for account {mine}, not for {}. Refusing to sign",
+                    hx(theirs)
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Mark a wallet just rebuilt from its seeds as one whose state file was lost.
     ///
     /// The seeds say which keys exist, not which of them have signed. The only safe reading of a lost
     /// state is that every leaf that could have signed did:
@@ -193,16 +293,13 @@ impl Wallet {
     ///   * `range` is the wallet's share of the leaves of every tree, `Some((first, count))` if the lost
     ///     file was one half of a split and `None` if it owned whole trees. A half restored as a whole
     ///     would hand out the leaves of the other device.
-    pub fn restore(
-        kind: &str,
-        height: u32,
-        sk_seed: H,
-        pub_seed: ts::Seed,
-        chain: Option<(u64, &[u8])>,
-        range: Option<(u32, u32)>,
-    ) -> Result<Wallet, String> {
-        let mut w = Wallet::new(kind, height, sk_seed, pub_seed)?;
-        if kind == "hot" {
+    ///
+    /// A hot wallet with a chain is given its account with `bind` first: the key in force is checked
+    /// against the one derived for that chain and that account.
+    pub fn restored(self, chain: Option<(u64, &[u8])>, range: Option<(u32, u32)>) -> Result<Wallet, String> {
+        let mut w = self;
+        let height = w.height;
+        if w.kind == "hot" {
             let (chain_nonce, chain_key) =
                 chain.ok_or("a hot wallet is restored at a transaction number and the key in force there")?;
             if let Some((first, count)) = range {
@@ -219,7 +316,8 @@ impl Wallet {
             if !key_matches(chain_key, &w.root(chain_nonce)?) {
                 return Err(format!(
                     "the key in force on chain is not the one these seeds give for transaction {chain_nonce}: \
-                     wrong transaction number, wrong seeds, or the account was moved to a key of somebody else"
+                     wrong transaction number, wrong seeds, wrong chain or account, or the account was moved \
+                     to a key of somebody else"
                 ));
             }
             let mine = w.range().1 as usize;
@@ -269,6 +367,18 @@ impl Wallet {
         }
         if self.kind != "hot" && self.kind != "recovery" {
             return bad("unknown kind");
+        }
+        if self.version < BOUND_VERSION && (self.chain_id.is_some() || self.account.is_some()) {
+            return bad("it names a chain or an account, and its format has neither");
+        }
+        if self.chain_id == Some(0) {
+            return bad("0 is not a chain id");
+        }
+        if let Some(account) = &self.account {
+            let shaped = account.starts_with("0x") && *account == account.to_lowercase();
+            if self.kind != "hot" || self.chain_id.is_none() || !shaped || unhex::<20>(account).is_err() {
+                return bad("the account it names");
+            }
         }
         if self.height > MAX_HEIGHT {
             return bad("height out of range");
@@ -417,7 +527,7 @@ impl Wallet {
     /// which one-time key signs next.
     fn compute_mac(&self) -> Result<String, String> {
         let key = keccak(&[&self.sk()?, b"wallet-mac"]);
-        let state = serde_json::to_vec(&(
+        let state = (
             self.version,
             &self.profile,
             &self.kind,
@@ -428,13 +538,19 @@ impl Wallet {
             &self.rhos,
             self.leaf_first,
             self.leaf_count,
-        ))
+        );
+        // A file from before chains and accounts were recorded carries the code of the state it had.
+        let state = if self.version < BOUND_VERSION {
+            serde_json::to_vec(&state)
+        } else {
+            serde_json::to_vec(&(state, self.chain_id, &self.account))
+        }
         .unwrap();
         Ok(hx(&keccak(&[&key, &state])))
     }
 
     fn check_mac(&self) -> Result<(), String> {
-        if self.mac.is_empty() && self.version < FORMAT_VERSION {
+        if self.mac.is_empty() && self.version < 2 {
             return Err(
                 "the wallet file has no integrity code. If it is a file of yours written by an older \
                         signer, run wallet-upgrade on it once; otherwise do not sign with it"
@@ -447,6 +563,15 @@ impl Wallet {
                         Do not sign with it; rebuild the wallet with wallet-restore"
                     .into(),
             );
+        }
+        if let (Some(chain_id), "hot") = (self.chain_id, self.kind.as_str()) {
+            if self.seed()? != ts::chain_pub_seed(&ts::chain_secret(&self.sk()?, chain_id)) {
+                return Err(
+                    "the public seed in the wallet file is not the one its secret gives for its chain. \
+                            Do not sign with it; rebuild the wallet with wallet-restore"
+                        .into(),
+                );
+            }
         }
         Ok(())
     }
@@ -485,8 +610,29 @@ impl Wallet {
         self.unlocked
             .ok_or_else(|| "the wallet is sealed; it needs its password".to_string())
     }
+    /// The public seed of the account.
     pub fn seed(&self) -> Result<ts::Seed, String> {
         unhex::<{ ts::SEED_LEN }>(&self.pub_seed)
+    }
+    /// The account this wallet signs for, if it has been recorded.
+    pub fn account(&self) -> Result<Option<[u8; 20]>, String> {
+        self.account.as_deref().map(unhex::<20>).transpose()
+    }
+
+    /// The secret this file's keys start from: its seed's secret for the wallet's chain, or the seed
+    /// itself in a wallet made before keys were bound to a chain.
+    fn chain_sk(&self) -> Result<H, String> {
+        let sk = self.sk()?;
+        Ok(self.chain_id.map_or(sk, |id| ts::chain_secret(&sk, id)))
+    }
+    /// The secret behind the hot tree of transaction `nonce`. The first tree is made before the
+    /// account has an address; every later one is made for the account.
+    fn hot_sk(&self, nonce: u64) -> Result<H, String> {
+        let sk = self.chain_sk()?;
+        if self.chain_id.is_none() || nonce == 0 {
+            return Ok(sk);
+        }
+        Ok(ts::account_secret(&sk, &self.account()?.ok_or(NO_ACCOUNT)?))
     }
 
     /// Secret seed, public seed and first leaf index for the tree of transaction number `nonce`.
@@ -497,14 +643,14 @@ impl Wallet {
             ));
         }
         let (epoch, tree) = ts::locate(nonce, self.height);
-        let (sk, seed) = ts::epoch_keys(&self.sk()?, &self.seed()?, epoch);
+        let (sk, seed) = ts::epoch_keys(&self.hot_sk(nonce)?, &self.seed()?, epoch);
         Ok((sk, seed, tree << self.height))
     }
 
     /// Root of the hot tree of transaction number `nonce`, or the FORS recovery key (argument ignored).
     pub fn root(&self, nonce: u64) -> Result<ts::V, String> {
         if self.kind == "recovery" {
-            return Ok(fors::public_key(&self.sk()?, &self.seed()?));
+            return Ok(fors::public_key(&self.chain_sk()?, &self.seed()?));
         }
         let (sk, seed, base) = self.tree_of(nonce)?;
         Ok(ts::root(&sk, &seed, self.height, base >> self.height))
@@ -637,6 +783,9 @@ impl Wallet {
         if self.kind == "recovery" {
             return self.sign_recovery(path, msg);
         }
+        if self.chain_id.is_some() && self.account.is_none() {
+            return Err(NO_ACCOUNT.into());
+        }
         let mut changed = self.sync(chain_nonce)?;
         if self.rhos.len() != self.signed.len() {
             return Err(
@@ -716,7 +865,7 @@ impl Wallet {
                 return Err(e);
             }
         }
-        Ok(fors::sign(&self.sk()?, &self.seed()?, msg))
+        Ok(fors::sign(&self.chain_sk()?, &self.seed()?, msg))
     }
 }
 
@@ -757,14 +906,7 @@ mod tests {
         word
     }
     fn restored(h: u32, nonce: u64, range: Option<(u32, u32)>) -> Result<Wallet, String> {
-        Wallet::restore(
-            "hot",
-            h,
-            [7; 32],
-            [9; ts::SEED_LEN],
-            Some((nonce, &key_on_chain(h, nonce))),
-            range,
-        )
+        hot(h).restored(Some((nonce, &key_on_chain(h, nonce))), range)
     }
     fn edit(p: &Path, change: impl FnOnce(&mut serde_json::Value)) {
         let mut v: serde_json::Value = serde_json::from_slice(&fs::read(p).unwrap()).unwrap();
@@ -845,13 +987,14 @@ mod tests {
         // follow the chain to 6 as if nothing had been signed there. The key in force says which number it is.
         let key_at_6 = key_on_chain(2, 6);
         for wrong in [5, 7] {
-            let r = Wallet::restore("hot", 2, [7; 32], [9; ts::SEED_LEN], Some((wrong, &key_at_6)), None);
+            let r = hot(2).restored(Some((wrong, &key_at_6)), None);
             assert!(r.unwrap_err().contains("not the one these seeds give"));
         }
-        assert!(Wallet::restore("hot", 2, [7; 32], [9; ts::SEED_LEN], Some((6, &key_at_6)), None).is_ok());
-        assert!(Wallet::restore("hot", 2, [7; 32], [9; ts::SEED_LEN], None, None).is_err());
+        assert!(hot(2).restored(Some((6, &key_at_6)), None).is_ok());
+        assert!(hot(2).restored(None, None).is_err());
         // other seeds, same number
-        assert!(Wallet::restore("hot", 2, [8; 32], [9; ts::SEED_LEN], Some((6, &key_at_6)), None).is_err());
+        let other = Wallet::new("hot", 2, [8; 32], [9; ts::SEED_LEN]).unwrap();
+        assert!(other.restored(Some((6, &key_at_6)), None).is_err());
     }
 
     #[test]
@@ -890,7 +1033,10 @@ mod tests {
         assert_eq!(r.signed.len(), 1);
 
         // a wallet rebuilt from the seeds, knowing nothing of the past, produces the same signature
-        let mut again = Wallet::restore("recovery", 0, [8; 32], [9; ts::SEED_LEN], None, None).unwrap();
+        let mut again = Wallet::new("recovery", 0, [8; 32], [9; ts::SEED_LEN])
+            .unwrap()
+            .restored(None, None)
+            .unwrap();
         assert_eq!(again.root(0).unwrap(), pk);
         assert_eq!(again.sign(&tmp("rec2"), 0, &msg(1)).unwrap(), s1);
 
@@ -1006,8 +1152,10 @@ mod tests {
                 v.as_object_mut().unwrap().remove("mac");
             });
             assert!(Wallet::open(&p, || Ok("pw".into())).is_err());
-            edit(&p, |v| v["version"] = 2.into());
-            assert!(Wallet::open(&p, || Ok("pw".into())).is_err());
+            for current in [2, 3] {
+                edit(&p, |v| v["version"] = current.into());
+                assert!(Wallet::open(&p, || Ok("pw".into())).is_err());
+            }
 
             // The owner's explicit step for a real old file
             edit(&p, |v| v["version"] = 1.into());
@@ -1039,7 +1187,15 @@ mod tests {
             ("start without a count", Box::new(|v| v["leaf_first"] = 1.into())),
             ("height", Box::new(|v| v["height"] = 40.into())),
             ("kind", Box::new(|v| v["kind"] = "warm".into())),
-            ("future format", Box::new(|v| v["version"] = 3.into())),
+            ("future format", Box::new(|v| v["version"] = 4.into())),
+            (
+                "a chain in a format without one",
+                Box::new(|v| v["chain_id"] = 1.into()),
+            ),
+            (
+                "an account in a format without one",
+                Box::new(|v| v["account"] = format!("0x{}", "aa".repeat(20)).into()),
+            ),
             (
                 "a message without its randomizer",
                 Box::new(|v| v["signed"] = serde_json::json!(["0x01"])),
@@ -1057,7 +1213,7 @@ mod tests {
             // as a file from before the integrity code, so that only the shape check stands in the way
             edit(&p, |v| {
                 change(v);
-                if v["version"] == 2 {
+                if v["version"] == 3 {
                     v["version"] = 1.into();
                 }
                 v["mac"] = "".into();
@@ -1199,6 +1355,216 @@ mod tests {
         // a split file reloads as itself
         b.save(&pb).unwrap();
         assert_eq!(Wallet::load(&pb).unwrap().range(), (2, 2));
+    }
+
+    const CHAIN: u64 = 11155111;
+    const ACCOUNT: [u8; 20] = [0xaa; 20];
+    /// A wallet as `wallet-new` makes them now: for one chain, and here already told its account.
+    fn bound(h: u32) -> Wallet {
+        let mut w = Wallet::for_chain("hot", h, [7; 32], None, CHAIN).unwrap();
+        w.bind(&ACCOUNT).unwrap();
+        w
+    }
+
+    #[test]
+    fn one_seed_has_other_keys_on_every_chain() {
+        let (here, there) = (bound(2), {
+            let mut w = Wallet::for_chain("hot", 2, [7; 32], None, 1).unwrap();
+            w.bind(&ACCOUNT).unwrap();
+            w
+        });
+        assert_ne!(here.seed().unwrap(), there.seed().unwrap());
+        for nonce in [0, 1, 9] {
+            assert_ne!(here.root(nonce).unwrap(), there.root(nonce).unwrap(), "{nonce}");
+        }
+        // and none of them is a key of a wallet made from the seeds alone
+        let plain = Wallet::new("hot", 2, [7; 32], here.seed().unwrap()).unwrap();
+        for nonce in [0, 1] {
+            assert_ne!(here.root(nonce).unwrap(), plain.root(nonce).unwrap(), "{nonce}");
+        }
+
+        // the recovery key of one secret and one public seed is another key on every chain
+        let rec = |chain| Wallet::for_chain("recovery", 0, [8; 32], Some([9; ts::SEED_LEN]), chain).unwrap();
+        assert_ne!(rec(CHAIN).root(0).unwrap(), rec(1).root(0).unwrap());
+        assert_ne!(
+            rec(CHAIN).root(0).unwrap(),
+            Wallet::new("recovery", 0, [8; 32], [9; ts::SEED_LEN])
+                .unwrap()
+                .root(0)
+                .unwrap()
+        );
+        let p = tmp("rec-chain");
+        let mut r = rec(CHAIN);
+        let sig = r.sign(&p, 0, &msg(1)).unwrap();
+        assert!(fors::verify(&r.seed().unwrap(), &r.root(0).unwrap(), &msg(1), &sig));
+        assert_eq!(Wallet::load(&p).unwrap().chain_id, Some(CHAIN));
+
+        assert!(Wallet::for_chain("hot", 2, [7; 32], None, 0).is_err(), "0 is no chain");
+        assert!(Wallet::for_chain("hot", 2, [7; 32], Some([9; ts::SEED_LEN]), CHAIN).is_err());
+        assert!(Wallet::for_chain("recovery", 0, [7; 32], None, CHAIN).is_err());
+        assert!(Wallet::for_chain("warm", 0, [7; 32], None, CHAIN).is_err());
+    }
+
+    #[test]
+    fn two_accounts_on_one_chain_share_only_the_first_key() {
+        let a = bound(2);
+        let mut b = Wallet::for_chain("hot", 2, [7; 32], None, CHAIN).unwrap();
+        // the first key and the public seed exist before any address does
+        assert_eq!(a.root(0).unwrap(), b.root(0).unwrap());
+        assert_eq!(a.seed().unwrap(), b.seed().unwrap());
+        // nothing after the first key exists without the account
+        assert!(b.root(1).unwrap_err().contains("wallet-bind"));
+        assert!(b.sign(&tmp("unbound"), 0, &msg(1)).unwrap_err().contains("wallet-bind"));
+        assert_eq!(b.signed.len(), 0, "no leaf was spent on the refused request");
+
+        assert!(b.bind(&[0xbb; 20]).unwrap());
+        for nonce in [1, 2, 1 << (ts::LOG_LIFETIME - 2)] {
+            assert_ne!(a.root(nonce).unwrap(), b.root(nonce).unwrap(), "{nonce}");
+        }
+        // the account is recorded once
+        assert!(!b.bind(&[0xbb; 20]).unwrap());
+        assert!(b.bind(&ACCOUNT).unwrap_err().contains("one account"));
+        assert_eq!(b.account().unwrap(), Some([0xbb; 20]));
+
+        // a wallet whose keys come from its seeds alone has nothing to record, and neither has a recovery key
+        assert!(hot(2).bind(&ACCOUNT).is_err());
+        let mut r = Wallet::for_chain("recovery", 0, [8; 32], Some([9; ts::SEED_LEN]), CHAIN).unwrap();
+        assert!(r.bind(&ACCOUNT).is_err());
+    }
+
+    #[test]
+    fn a_wallet_for_a_chain_signs_and_remembers_where_it_belongs() {
+        for sealed in [false, true] {
+            let p = tmp("bound");
+            let mut w = bound(2);
+            if sealed {
+                w.seal("pw", 4).unwrap();
+            }
+            let first = w.sign(&p, 0, &msg(1)).unwrap();
+            assert!(ts::verify(&w.seed().unwrap(), 2, &w.root(0).unwrap(), &msg(1), &first));
+            let second = w.sign(&p, 1, &msg(2)).unwrap();
+            assert_eq!(leaf_of(&second), 4);
+            assert!(ts::verify(&w.seed().unwrap(), 2, &w.root(1).unwrap(), &msg(2), &second));
+
+            let mut again = Wallet::open(&p, || Ok("pw".into())).unwrap();
+            assert_eq!((again.chain_id, again.account().unwrap()), (Some(CHAIN), Some(ACCOUNT)));
+            assert_eq!(again.sign(&p, 1, &msg(2)).unwrap(), second);
+            // the public seed can be read from a sealed file without its password
+            assert_eq!(Wallet::load(&p).unwrap().seed().unwrap(), w.seed().unwrap());
+
+            // the caller may say where it is sending the signature
+            assert!(again.check_home(Some(CHAIN), Some(&ACCOUNT)).is_ok());
+            assert!(again.check_home(None, None).is_ok());
+            assert!(again.check_home(Some(1), None).unwrap_err().contains("chain 11155111"));
+            assert!(again.check_home(Some(CHAIN), Some(&[0xbb; 20])).is_err());
+
+            // Whoever edits the chain, the account or the public seed does not have the secret the
+            // integrity code is keyed by.
+            let edits: Vec<Box<dyn Fn(&mut serde_json::Value)>> = vec![
+                Box::new(|v| v["chain_id"] = 1.into()),
+                Box::new(|v| v["account"] = format!("0x{}", "bb".repeat(20)).into()),
+                Box::new(|v| {
+                    v.as_object_mut().unwrap().remove("account");
+                }),
+                Box::new(|v| {
+                    v.as_object_mut().unwrap().remove("chain_id");
+                    v.as_object_mut().unwrap().remove("account");
+                }),
+                Box::new(|v| v["pub_seed"] = hx(&[9u8; ts::SEED_LEN]).into()),
+            ];
+            for change in edits {
+                w.save(&p).unwrap();
+                edit(&p, change);
+                assert!(Wallet::open(&p, || Ok("pw".into())).is_err());
+            }
+        }
+        // an account that is not an address, or is on a recovery wallet, is no state a signer wrote
+        let p = tmp("bound-shape");
+        for account in ["0xAA", "aa", &format!("0x{}", "AA".repeat(20))] {
+            bound(2).save(&p).unwrap();
+            edit(&p, |v| v["account"] = account.into());
+            assert!(Wallet::load(&p).unwrap_err().contains("damaged"), "{account}");
+        }
+    }
+
+    #[test]
+    fn a_wallet_for_a_chain_is_restored_for_that_chain_and_that_account() {
+        let key = |w: &Wallet, nonce| {
+            let mut word = [0u8; 32];
+            word[..ts::N].copy_from_slice(&w.root(nonce).unwrap());
+            word
+        };
+        let lost = bound(2);
+        let p = tmp("restore-chain");
+        let mut w = bound(2).restored(Some((5, &key(&lost, 5))), None).unwrap();
+        assert!(
+            w.sign(&p, 5, &msg(1)).is_err(),
+            "every key of the tree in force counts as spent"
+        );
+        let mut original = bound(2);
+        original.adopt(6).unwrap();
+        assert_eq!(
+            w.sign(&p, 6, &msg(1)).unwrap(),
+            original.sign(&tmp("restore-chain-o"), 6, &msg(1)).unwrap()
+        );
+
+        // The same seed for another chain or another account does not give the key in force.
+        let mut elsewhere = Wallet::for_chain("hot", 2, [7; 32], None, 1).unwrap();
+        elsewhere.bind(&ACCOUNT).unwrap();
+        assert!(elsewhere.restored(Some((5, &key(&lost, 5))), None).is_err());
+        let mut neighbour = Wallet::for_chain("hot", 2, [7; 32], None, CHAIN).unwrap();
+        neighbour.bind(&[0xbb; 20]).unwrap();
+        assert!(neighbour.restored(Some((5, &key(&lost, 5))), None).is_err());
+        // Without its account a wallet cannot be compared with a key made for one.
+        let nameless = Wallet::for_chain("hot", 2, [7; 32], None, CHAIN).unwrap();
+        assert!(nameless.restored(Some((5, &key(&lost, 5))), None).is_err());
+    }
+
+    /// A file as the signer wrote it before chains and accounts were recorded, from seeds that are
+    /// plainly not secret. It must open, sign as it did, and still open once this signer has rewritten it.
+    #[test]
+    fn a_file_from_before_chains_were_recorded_still_works() {
+        if ts::PROFILE != "l1/N16/S16/R24/C32/T314/L20" {
+            return;
+        }
+        let file = r#"{
+          "version": 2,
+          "profile": "l1/N16/S16/R24/C32/T314/L20",
+          "kind": "hot",
+          "sk_seed": "0x0707070707070707070707070707070707070707070707070707070707070707",
+          "pub_seed": "0x09090909090909090909090909090909",
+          "height": 2,
+          "nonce": 1,
+          "signed": ["0x0505050505050505050505050505050505050505050505050505050505050505"],
+          "rhos": ["0x229836060ac7f0559195fb546d31c01941a4c0355d176cb7"],
+          "leaf_first": 0,
+          "leaf_count": 0,
+          "mac": "0x3f62244267ee4ff2e806887e0af82ded4c802d29a368325b27ebc6d086c940c6"
+        }"#;
+        let p = tmp("v2");
+        fs::write(&p, file).unwrap();
+        let mut w = Wallet::load(&p).unwrap();
+        assert_eq!((w.chain_id, w.account.clone()), (None, None));
+        let (sk, ps) = ([7u8; 32], [9u8; ts::SEED_LEN]);
+        assert_eq!(w.root(0).unwrap(), ts::root(&sk, &ps, 2, 0));
+        assert_eq!(w.root(1).unwrap(), ts::root(&sk, &ps, 2, 1));
+        // the message it had signed comes back with the randomizer on record, and nothing is written
+        let rho = unhex::<{ ts::RHO_LEN }>(&w.rhos[0]).unwrap();
+        assert_eq!(
+            w.sign(&p, 1, &msg(5)).unwrap(),
+            ts::sign_with_rho(&sk, &ps, 2, 4, &msg(5), &rho)
+        );
+        assert!(fs::read_to_string(&p).unwrap().contains("\"version\": 2"));
+        // a new message rewrites the file in the current format, still without a chain
+        assert_eq!(leaf_of(&w.sign(&p, 1, &msg(6)).unwrap()), 5);
+        let again = Wallet::load(&p).unwrap();
+        assert_eq!(
+            (again.version, again.chain_id, again.signed.len()),
+            (FORMAT_VERSION, None, 2)
+        );
+        // and an edit of the old file is still caught by the code it carried
+        fs::write(&p, file.replace("\"nonce\": 1", "\"nonce\": 2")).unwrap();
+        assert!(Wallet::load(&p).is_err());
     }
 
     #[test]

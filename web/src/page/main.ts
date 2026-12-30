@@ -169,6 +169,10 @@ async function open() {
   $('profile').textContent = core.profile
   $('pub-seed').textContent = bytesToHex(wallet.pubSeed)
   $('recovery-key').textContent = bytesToHex(wallet.recoveryKey())
+  $('made-for').textContent =
+    wallet.chainId === undefined
+      ? 'No chain in particular: this wallet is older than the rule. Keep it on Sepolia, with this account.'
+      : `Sepolia (chain ${wallet.chainId}) and this account. The same seeds have other keys on any other chain.`
   link($<HTMLAnchorElement>('factory'), 'address', SEPOLIA.factory)
   link($<HTMLAnchorElement>('entry-point'), 'address', entryPoint07Address)
   await refresh()
@@ -259,7 +263,7 @@ async function onSend(event: Event) {
 $('create-button').addEventListener('click', async () => {
   show('error', false)
   try {
-    await Wallet.create(core, store)
+    await Wallet.create(core, store, { chainId: SEPOLIA.chain.id })
     await open()
   } catch (error) {
     fail(error)
@@ -280,10 +284,17 @@ $<HTMLInputElement>('restore-file').addEventListener('change', async (event) => 
     }
     const { client } = sepoliaClients()
     // The backup is read for its seeds. The chain says where the account is and which key it holds.
-    await Wallet.restore(core, store, backup, async (w) => {
-      const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
-      return { nonce: at.nonce, key: hexToBytes(at.root) }
-    })
+    // A backup made for another chain comes back with the keys its seeds have on Sepolia, which are others.
+    await Wallet.restore(
+      core,
+      store,
+      backup,
+      async (w) => {
+        const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
+        return { nonce: at.nonce, key: hexToBytes(at.root) }
+      },
+      { chainId: SEPOLIA.chain.id },
+    )
     await open()
   } catch (error) {
     fail(error)

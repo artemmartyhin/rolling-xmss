@@ -20,8 +20,9 @@ interface IEntryPoint {
 ///
 ///      Environment:
 ///        SIGNER_PASSWORD  needed if the wallet files are sealed (or SIGNER_PASSWORD_FILE)
-///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2`
-///        RECOVERY_WALLET  path of a recovery wallet file made with `signer wallet-new <file> recovery <pubSeed>`
+///        HOT_WALLET       path of a hot wallet file made with `signer wallet-new <file> hot 2 <chainId>`
+///        RECOVERY_WALLET  path of a recovery wallet file made with
+///                         `signer wallet-new <file> recovery <chainId> <pubSeed>`
 ///        FACTORY          optional: a deployed RollingAccountFactory. The account is then a 130-byte clone
 ///                         made by it instead of a full contract.
 ///        FUNDING          optional: wei sent to a new account, default 0.02 ether. It must cover the
@@ -59,18 +60,21 @@ contract Demo4337 is Script {
         return vm.ffi(a);
     }
 
-    /// @dev The key in force goes to the wallet too: it refuses to sign for a key it does not derive.
-    function _sign(string memory file, uint256 chainNonce, bytes32 digest, bytes32 chainKey)
+    /// @dev The key in force goes to the wallet too: it refuses to sign for a key it does not derive. So
+    ///      do the chain and the account: a wallet made for another chain or another account refuses.
+    function _sign(string memory file, address account, uint256 chainNonce, bytes32 digest, bytes32 chainKey)
         internal
         returns (bytes memory)
     {
-        string[] memory a = new string[](6);
+        string[] memory a = new string[](8);
         a[0] = SIGNER;
         a[1] = "wallet-sign";
         a[2] = file;
         a[3] = vm.toString(chainNonce);
         a[4] = vm.toString(digest);
         a[5] = vm.toString(chainKey);
+        a[6] = vm.toString(block.chainid);
+        a[7] = vm.toString(account);
         return vm.ffi(a);
     }
 
@@ -100,6 +104,9 @@ contract Demo4337 is Script {
             vm.stopBroadcast();
         }
         console.log("account", address(acct));
+        // The wallet's keys are made for its chain, and from the second tree on for its account. It is
+        // told the address here, once, and signs for no other afterwards.
+        _signer3("wallet-bind", hot, vm.toString(address(acct)));
 
         // One user operation: the account sends 1 wei to the broadcaster.
         (bytes32 keyInForce, uint64 nonce) = acct.keyState();
@@ -113,7 +120,7 @@ contract Demo4337 is Script {
 
         bytes32 nextRoot = bytes32(_signer3("wallet-root", hot, vm.toString(uint256(nonce) + 1)));
         bytes32 digest = acct.userOpDigest(EP.getUserOpHash(ops[0]), nextRoot);
-        ops[0].signature = abi.encodePacked(nextRoot, _sign(hot, nonce, digest, keyInForce));
+        ops[0].signature = abi.encodePacked(nextRoot, _sign(hot, address(acct), nonce, digest, keyInForce));
         console.log("signature field bytes", ops[0].signature.length);
 
         vm.startBroadcast();

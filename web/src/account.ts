@@ -13,6 +13,10 @@
  *   - There is no `signMessage` and no `signTypedData`. The account has no ERC-1271 on purpose: a
  *     signature over an off-chain message would spend a key that no transaction ever retires.
  *
+ * And the keys belong to one chain and one account. A wallet made for a chain refuses a client of
+ * another one, and it is told the account's address as soon as the factory has computed it: every key
+ * after the first is made for that address (`Wallet.bind`).
+ *
  * The bundler cannot estimate the gas of validation. It simulates with a placeholder signature, and
  * the verifier turns a wrong signature away at its first check, long before the work a real one costs.
  * So the account states its own verification gas; the bundler estimates the rest.
@@ -155,6 +159,11 @@ export async function toRollingAccount(parameters: ToRollingAccountParameters) {
   const verificationGas = parameters.verificationGas ?? DEFAULT_VERIFICATION_GAS
   const entryPoint = { abi: entryPoint07Abi, address: entryPoint07Address, version: '0.7' } as const
   const factory = { abi: rollingAccountFactoryAbi, address: factoryAddress } as const
+  if (wallet.chainId !== undefined && client.chain?.id !== wallet.chainId) {
+    throw new Error(
+      `the keys of this wallet are made for chain ${wallet.chainId}, and the client is on ${client.chain?.id ?? 'no chain it names'}: nothing is signed there`,
+    )
+  }
 
   const setup = [
     leftAligned(wallet.pubSeed),
@@ -165,8 +174,16 @@ export async function toRollingAccount(parameters: ToRollingAccountParameters) {
   ] as const
 
   let address: Address | undefined
-  const getAddress = async () =>
-    (address ??= await readContract(client, { ...factory, functionName: 'getAddress', args: setup }))
+  const getAddress = async () => {
+    if (address === undefined) {
+      const computed = await readContract(client, { ...factory, functionName: 'getAddress', args: setup })
+      // From here on the wallet signs for this account and no other. A wallet that already signs for
+      // another one, made through another factory for instance, refuses.
+      await wallet.bind(computed)
+      address = computed
+    }
+    return address
+  }
 
   async function getKeyState(): Promise<KeyState> {
     const account = await getAddress()

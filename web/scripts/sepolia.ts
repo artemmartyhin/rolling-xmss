@@ -32,18 +32,25 @@ const backup = option('restore')
 let wallet = await Wallet.open(core, store)
 if (!wallet && backup) {
   // The backup is read for its seeds. The chain says where the account is and which key it holds.
-  wallet = await Wallet.restore(core, store, JSON.parse(readFileSync(backup, 'utf8')), async (w) => {
-    const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
-    return { nonce: at.nonce, key: hexToBytes(at.root) }
-  })
+  wallet = await Wallet.restore(
+    core,
+    store,
+    JSON.parse(readFileSync(backup, 'utf8')),
+    async (w) => {
+      const at = await (await toRollingAccount({ client, wallet: w, factoryAddress: SEPOLIA.factory })).getKeyState()
+      return { nonce: at.nonce, key: hexToBytes(at.root) }
+    },
+    { chainId: SEPOLIA.chain.id },
+  )
   console.log('restored     ', 'from', backup)
 }
-wallet ??= await Wallet.create(core, store)
+wallet ??= await Wallet.create(core, store, { chainId: SEPOLIA.chain.id })
 
 const account = await toRollingAccount({ client, wallet, factoryAddress: SEPOLIA.factory })
 const state = await account.getKeyState()
 const balance = await client.getBalance({ address: account.address })
 console.log('account      ', account.address)
+console.log('keys made for', wallet.chainId === undefined ? 'no chain in particular: a wallet from before keys were bound to one' : `chain ${wallet.chainId} and this account`)
 console.log('deployed     ', state.deployed, '| transaction number', state.nonce, '| key', state.root.slice(0, 34))
 console.log('balance      ', formatEther(balance), 'ETH')
 const before = await wallet.status()

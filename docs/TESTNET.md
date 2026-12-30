@@ -214,16 +214,23 @@ produce signatures this account accepts, and it refuses the old wallet files by 
 
 ## If a wallet file is lost
 
-    signer wallet-restore wallets/hot.json hot 2 <skSeed> <pubSeed> <nonce> <key> whole
-    signer wallet-restore wallets/recovery.json recovery <skSeed> <pubSeed>
+    signer wallet-restore wallets/hot.json hot 2 <skSeed> <chainId> <account> <nonce> <key> whole
+    signer wallet-restore wallets/recovery.json recovery <skSeed> <chainId> <pubSeed>
 
-The seeds are what `signer wallet-export <file>` prints: do that when the wallet is made and keep the
-output offline. A sealed wallet cannot be rebuilt from anything else. `-` in place of `<skSeed>` asks for
-it without echo, so that it stays out of the shell history.
+What goes in is what `signer wallet-export <file>` prints: do that when the wallet is made, and again
+once the hot wallet knows its account, and keep the output offline. A sealed wallet cannot be rebuilt
+from anything else. `-` in place of `<skSeed>` asks for it without echo, so that it stays out of the shell
+history.
 
-`<nonce>` and `<key>` are the account's `keyState()`. The wallet derives its own key for that transaction
-number and refuses to be restored unless the two are equal, so a mistyped number cannot leave the tree
-that is really in force looking unused.
+`<nonce>` and `<key>` are the account's `keyState()`. The wallet derives its own key for that chain, that
+account and that transaction number, and refuses to be restored unless the two are equal, so a mistyped
+number cannot leave the tree that is really in force looking unused. At transaction 0 the check cannot
+tell two accounts apart: the first key is made before the address exists.
+
+A wallet that `wallet-info` shows as `chain none` was made before keys were bound to a chain, and its keys
+come from its two seeds alone. It is restored with the word `unbound` and its public seed where the chain
+and the account would stand, `unbound <pubSeed>`, and its recovery wallet with `unbound` in place of
+`<chainId>`.
 
 The last argument is the wallet's share of every tree. `whole` is right for a wallet that was never
 split. A wallet that was one half of a `wallet-split` must be restored with the two numbers that command
@@ -259,8 +266,20 @@ Three things went wrong on the way and are worth knowing:
 
     cd signer && cargo build --release && cd ..
     mkdir -p wallets
-    SEED=$(./signer/target/release/signer wallet-new wallets/hot.json hot 2)
-    ./signer/target/release/signer wallet-new wallets/recovery.json recovery $SEED
+    SEED=$(./signer/target/release/signer wallet-new wallets/hot.json hot 2 11155111)
+    ./signer/target/release/signer wallet-new wallets/recovery.json recovery 11155111 $SEED
+
+The number is the chain id, here Sepolia's. A wallet is made for one chain, and a hot wallet for one
+account on it. The chain id goes into the derivation of everything the file signs with, the public seed
+included, so the same secret seed restored for another chain has other keys and another address there.
+The account's address goes into every tree after the first, as soon as the wallet is told it:
+
+    ./signer/target/release/signer wallet-bind wallets/hot.json <account>
+
+The script below does that when it has the address. Until then the wallet gives out its first key and
+its public seed, which the address is computed from, and signs nothing. It records one account and
+refuses any other. This is rule 17 of the ERC draft, [`ERC-DRAFT.md`](ERC-DRAFT.md); wallet files written
+before it existed keep working with the keys they have and are shown by `wallet-info` as `chain none`.
 
 `wallets/` is in `.gitignore`. Run from a terminal, `wallet-new` asks for a password and seals the secret
 seed with it (scrypt, ChaCha20-Poly1305); with `SIGNER_PASSWORD` or `SIGNER_PASSWORD_FILE` set it uses
@@ -279,7 +298,8 @@ What the wallet does to keep a one-time key from signing twice:
   That happens after a recovery, and it would also happen if a copy of the file signed elsewhere.
   `wallet-adopt <file> <chainNonce>` continues after you have confirmed which it was;
 * given the key in force as a last argument, `wallet-sign` refuses unless it is the key the wallet
-  derives. The script below passes it.
+  derives. Given the chain id and the account after it, it refuses unless they are the ones the wallet
+  is for. The script below passes all three.
 
 Two devices: `signer wallet-split wallets/hot.json wallets/second.json` gives the upper half of the leaves
 of every tree to the new file and keeps the lower half. It prints which leaves each file owns; write that
@@ -297,10 +317,14 @@ reuse one. Do not copy a wallet file and sign from both copies.
 In another shell, with the first of anvil's built-in test keys:
 
     HOT_WALLET=wallets/hot.json RECOVERY_WALLET=wallets/recovery.json \
-    forge script script/Demo4337.s.sol --rpc-url http://127.0.0.1:8546 --broadcast \
+    forge script script/Demo4337.s.sol --rpc-url http://127.0.0.1:8546 --broadcast --gas-estimate-multiplier 400 \
       --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 
-A dry run spends leaf 0 of tree 0 in `wallets/hot.json`. Make fresh wallets for the live run.
+Without the multiplier the script's own run passes and the `handleOps` transaction it then sends fails:
+`forge script` gives it about 215,000 gas, less than the limits the operation declares.
+
+A dry run spends leaf 0 of tree 0 in `wallets/hot.json`, and ties the file to the account the fork gave
+it. Make fresh wallets for the live run.
 
 ## 3. Live run on Sepolia
 

@@ -11,7 +11,8 @@ the other way round: a bundler somebody else runs simulates the validation under
 and decides whether to include the operation. The operation is an empty call from the account to itself.
 
 Needs `cast` (Foundry) on the PATH and the release build of the signer. `--send` spends one one-time key
-of the wallet's current tree.
+of the wallet's current tree. A wallet made for a chain must know the account first:
+`signer wallet-bind <hot wallet file> <account>`, which script/Demo4337.s.sol does when it runs.
 """
 import json
 import os
@@ -100,7 +101,9 @@ def main():
               f"{int(op['preVerificationGas'], 16)},{fees},0x,0x)")
     op_hash = cast_call(ENTRY_POINT, f"getUserOpHash({PACKED})(bytes32)", packed)[0]
     digest = cast_call(account, "userOpDigest(bytes32,bytes32)(bytes32)", op_hash, next_root)[0]
-    op["signature"] = next_root + run(SIGNER, "wallet-sign", wallet, str(nonce), digest, key)[2:]
+    # The wallet is told where the signature is going: one made for another chain or account refuses.
+    chain_id = str(int(rpc(RPC, "eth_chainId", []), 16))
+    op["signature"] = next_root + run(SIGNER, "wallet-sign", wallet, str(nonce), digest, key, chain_id, account)[2:]
 
     print("submitted, operation hash:", rpc(BUNDLER, "eth_sendUserOperation", [op, ENTRY_POINT]))
     receipt = None

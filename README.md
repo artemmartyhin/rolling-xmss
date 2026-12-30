@@ -332,8 +332,10 @@ are in [audits/](audits/README.md). They predate the frame-transaction account a
   a stolen hot signer.
 * The signer's wallet is a command-line tool, not a product. It seals the secret under a password, signs
   its state so that an edited file is refused, locks the file while signing, reports when the account
-  moved without it, and can be split so that two devices never share a one-time key. What it cannot
-  do is in the item on stateful signing below. There is no hardware signer. The wallet in a browser
+  moved without it, and can be split so that two devices never share a one-time key. Its keys are made
+  for one chain and, after the first tree, for one account, so a secret seed used on several chains has no
+  one-time key twice ([docs/SECURITY.md](docs/SECURITY.md), "The same seeds on two chains"). What it
+  cannot do is in the item on stateful signing below. There is no hardware signer. The wallet in a browser
   ([`web/`](web)) is for the test network only: it keeps its seeds in the browser's storage without a
   password.
 * ERC-4337 support is tested against the EntryPoint v0.7 bytecode in a local EVM and on Sepolia, where

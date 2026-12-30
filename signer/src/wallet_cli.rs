@@ -1,6 +1,6 @@
 //! The `wallet-*` commands: the command line on top of wallet.rs.
 
-use crate::args::{hx, number, parse32, parse_seed};
+use crate::args::{hx, number, parse32, parse_address, parse_chain, parse_seed};
 use crate::{ts, wallet, H};
 
 /// Password of a sealed wallet: SIGNER_PASSWORD, or the first line of the file named by
@@ -53,8 +53,9 @@ fn seal_if_asked(w: &mut wallet::Wallet) -> Result<(), String> {
 
 pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
     use std::path::Path;
-    const COMMANDS: [&str; 11] = [
+    const COMMANDS: [&str; 12] = [
         "wallet-new",
+        "wallet-bind",
         "wallet-restore",
         "wallet-info",
         "wallet-seed",
@@ -89,19 +90,38 @@ pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
         "wallet-new" => {
             fresh(path)?;
             let kind = arg(3, "hot or recovery")?;
-            let (height, pub_seed): (u32, ts::Seed) = if kind == "recovery" {
-                (0, parse_seed(arg(4, "the public seed")?)?)
+            let mut w = if kind == "recovery" {
+                let chain = parse_chain(arg(4, "the chain id")?)?;
+                let seed: ts::Seed = parse_seed(arg(5, "the account's public seed")?)?;
+                wallet::Wallet::for_chain(kind, 0, wallet::random32()?, Some(seed), chain)?
             } else {
-                (
-                    number(arg(4, "the tree height")?, "the tree height")?,
-                    wallet::random32()?[..ts::SEED_LEN].try_into().unwrap(),
-                )
+                let height: u32 = number(arg(4, "the tree height")?, "the tree height")?;
+                let chain = parse_chain(arg(5, "the chain id")?)?;
+                wallet::Wallet::for_chain(kind, height, wallet::random32()?, None, chain)?
             };
-            let mut w = wallet::Wallet::new(kind, height, wallet::random32()?, pub_seed)?;
             seal_if_asked(&mut w)?;
             w.save(path)?;
-            eprintln!("the seeds are the only way back if this file is lost: wallet-export prints them");
+            eprintln!("the secret seed is the only way back if this file is lost: wallet-export prints it");
             print!("{}", hx(&w.seed()?));
+        }
+        "wallet-bind" => {
+            let account = parse_address(arg(3, "the account's address")?)?;
+            let _lock = wallet::Lock::acquire(path)?;
+            let mut w = wallet::Wallet::open(path, ask_password)?;
+            if w.chain_id.is_none() {
+                // Scripts call this for every wallet. One made before keys were bound to a chain has
+                // nothing to record, and saying so is all there is to do.
+                println!("nothing to record: the keys of this wallet come from its seeds alone, whatever the account");
+                return Ok(());
+            }
+            if w.bind(&account)? {
+                w.save(path)?;
+            }
+            println!(
+                "the wallet signs for account {} on chain {}",
+                hx(&account),
+                w.chain_id.unwrap_or(0)
+            );
         }
         "wallet-restore" => {
             fresh(path)?;
@@ -115,25 +135,50 @@ pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
                     typed => parse32(typed),
                 }
             };
+            // After the secret seed comes the chain id, or the word `unbound` for a wallet whose keys
+            // were made from its two seeds alone, before keys were bound to a chain.
+            let chain_of = |i: usize| -> Result<Option<u64>, String> {
+                match arg(
+                    i,
+                    "the chain id, or `unbound` for a wallet made before keys were bound to a chain",
+                )? {
+                    "unbound" => Ok(None),
+                    id => parse_chain(id).map(Some),
+                }
+            };
             let mut w = if kind == "recovery" {
-                wallet::Wallet::restore(kind, 0, secret(4)?, parse_seed(arg(5, "the public seed")?)?, None, None)?
+                let (sk, chain) = (secret(4)?, chain_of(5)?);
+                let seed: ts::Seed = parse_seed(arg(6, "the account's public seed")?)?;
+                match chain {
+                    Some(chain) => wallet::Wallet::for_chain(kind, 0, sk, Some(seed), chain)?,
+                    None => wallet::Wallet::new(kind, 0, sk, seed)?,
+                }
+                .restored(None, None)?
             } else {
                 let height: u32 = number(arg(4, "the tree height")?, "the tree height")?;
-                let (sk, seed) = (secret(5)?, parse_seed(arg(6, "the public seed")?)?);
-                let nonce: u64 = number(arg(7, "the account's transaction number")?, "the transaction number")?;
-                let key = hex::decode(arg(8, "the key in force on chain")?.trim_start_matches("0x"))
+                let (sk, chain) = (secret(5)?, chain_of(6)?);
+                let w = match chain {
+                    Some(chain) => {
+                        let mut w = wallet::Wallet::for_chain(kind, height, sk, None, chain)?;
+                        w.bind(&parse_address(arg(7, "the account's address")?)?)?;
+                        w
+                    }
+                    None => wallet::Wallet::new(kind, height, sk, parse_seed(arg(7, "the public seed")?)?)?,
+                };
+                let nonce: u64 = number(arg(8, "the account's transaction number")?, "the transaction number")?;
+                let key = hex::decode(arg(9, "the key in force on chain")?.trim_start_matches("0x"))
                     .map_err(|_| "the key in force must be hex")?;
                 let range = match arg(
-                    9,
+                    10,
                     "`whole`, or the first leaf and the number of leaves the lost file owned",
                 )? {
                     "whole" => None,
                     first => Some((
                         number(first, "the first leaf")?,
-                        number(arg(10, "the number of leaves")?, "the number of leaves")?,
+                        number(arg(11, "the number of leaves")?, "the number of leaves")?,
                     )),
                 };
-                wallet::Wallet::restore(kind, height, sk, seed, Some((nonce, &key)), range)?
+                w.restored(Some((nonce, &key)), range)?
             };
             seal_if_asked(&mut w)?;
             w.save(path)?;
@@ -143,9 +188,18 @@ pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
             let w = wallet::Wallet::load(path)?;
             let (first, count) = w.range();
             println!(
-                "kind {}\nprofile {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}\nsealed {}\nleaves of each tree {}..{}\nstate {}",
+                "kind {}\nprofile {}\nchain {}\naccount {}\npubSeed {}\nheight {}\nnonce {}\nsigned {}\nsealed {}\nleaves of each tree {}..{}\nstate {}",
                 w.kind,
                 w.profile,
+                match w.chain_id {
+                    Some(id) => id.to_string(),
+                    None => "none: the keys come from the seeds alone, keep to one account on one chain".into(),
+                },
+                match (&w.account, w.chain_id, w.kind.as_str()) {
+                    (Some(account), _, _) => account.as_str(),
+                    (None, Some(_), "hot") => "not recorded yet: wallet-bind",
+                    _ => "none",
+                },
                 w.pub_seed,
                 w.height,
                 w.nonce,
@@ -175,8 +229,11 @@ pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
                 Some(k) => Some(hex::decode(k.trim_start_matches("0x")).map_err(|_| "the key in force must be hex")?),
                 None => None,
             };
+            let chain = a.get(6).map(|id| parse_chain(id)).transpose()?;
+            let account = a.get(7).map(|address| parse_address(address)).transpose()?;
             let _lock = wallet::Lock::acquire(path)?;
             let mut w = wallet::Wallet::open(path, ask_password)?;
+            w.check_home(chain, account.as_ref())?;
             print!("{}", hx(&w.sign_checked(path, nonce, &msg, key.as_deref())?));
         }
         "wallet-seal" => {
@@ -250,13 +307,18 @@ pub(crate) fn wallet_cmd(cmd: &str, a: &[String]) -> Result<(), String> {
             let w = wallet::Wallet::open(path, ask_password)?;
             let (first, count) = w.range();
             eprintln!("whoever reads the next lines owns this key. Keep them offline");
-            println!(
-                "kind {}\nheight {}\nskSeed {}\npubSeed {}",
-                w.kind,
-                w.height,
-                hx(&w.secret_seed()?),
-                w.pub_seed
-            );
+            println!("kind {}\nheight {}\nskSeed {}", w.kind, w.height, hx(&w.secret_seed()?));
+            match w.chain_id {
+                Some(id) => println!("chain {id}"),
+                None => println!("chain unbound"),
+            }
+            // What wallet-restore asks for after the chain: the account of a hot wallet that has one,
+            // the public seed of every other wallet.
+            match (&w.account, w.chain_id, w.kind.as_str()) {
+                (Some(account), _, _) => println!("account {account}"),
+                (None, Some(_), "hot") => println!("account not recorded yet: restore with the account's address"),
+                _ => println!("pubSeed {}", w.pub_seed),
+            }
             if w.kind == "hot" {
                 println!(
                     "leaves {}",

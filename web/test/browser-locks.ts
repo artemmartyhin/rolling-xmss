@@ -37,7 +37,8 @@ async function main() {
     return
   }
   await store.erase()
-  const wallet = await Wallet.create(core, store, { height: HEIGHT })
+  const wallet = await Wallet.create(core, store, { chainId: 11155111, height: HEIGHT })
+  await wallet.bind(`0x${'aa'.repeat(20)}`)
   const frame = document.createElement('iframe')
   frame.src = location.href
   const ready = new Promise<void>((resolve) =>
