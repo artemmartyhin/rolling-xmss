@@ -455,7 +455,7 @@ the byte is in a proof for a verifier the protocol builds in. For this account t
 standard cost takes the frame gas measured here and, for the two built-in verifiers, the cost the text
 gives them. On these figures the account costs about 2.4 times an ECDSA account and a fifth of a
 leanSPHINCS one, where the run on the devnet gives 3.2 times and a seventh. Estimates, not measurements:
-no devnet has this text yet.
+the executable specification has no devnet release with this text yet.
 
 ## Open questions this raises for the EIP
 
