@@ -429,15 +429,33 @@ What this does not show:
 
 ## What the current text changes
 
-The text of the EIP on 23 December 2026 differs from the executable specification used here. Read, not run:
+The text of the EIP on 31 December 2026 differs from the executable specification used here. Read, not run:
 
 * a claim is `k | m | key | msg` with lengths from 32 to 64 bytes, and the signature hash can be 40 bytes;
   the verifiers here take the fixed 32-byte form;
-* `TXPARAM` no longer returns the signature hash; `HASCLAIM` takes a zero message for it;
-* the intrinsic cost is 9,000 instead of 12,000, and the floor counts the whole encoded frame;
+* `TXPARAM` no longer returns the signature hash; `HASCLAIM` reads the claim from memory, and a zero
+  message in it stands for the signature hash;
+* the signature hash is the root of an SSZ tree hashed with SHAKE256, where the specification used here
+  hashes the RLP encoding with Keccak-256. The account does not compute it, so its checks stay the same;
+* the intrinsic cost is 9,000 instead of 12,000;
+* the floor counts 70 bytes for every frame on top of the frame's data, whatever the frame encodes to;
 * leanSPHINCS signatures are 6,772 bytes, verified for 23,500 gas, with a floor of 48 gas per proof byte.
-  By the formulas of the text that brings the leanSPHINCS transaction above to about 345,000 gas and this
-  account's to about 68,000. Estimates, not measurements.
+
+By the formulas of that text, each of the three transactions compared at the top is charged its floor:
+
+| Sender | Frames | Bytes of frame data | Floor, which is charged | Standard cost |
+|---|---|---|---|---|
+| secp256k1, an account without code | 3 | 131, 65 of them at 48 gas | about 29,800 | about 18,000 |
+| this account | 4 | 710 | about 72,400 | about 67,700 |
+| leanSPHINCS, the protocol's own verifier | 3 | 6,854, 6,772 of them at 48 gas | about 352,700 | about 146,000 |
+
+The floor is 9,000 gas, 64 for each of the 70 bytes of every frame, and 64 for each byte of data, or 48 if
+the byte is in a proof for a verifier the protocol builds in. For this account that is
+`9,000 + 64 * (4 * 70 + 710)`. Its verifier is a contract, so its 604 proof bytes are counted at 64. The
+standard cost takes the frame gas measured here and, for the two built-in verifiers, the cost the text
+gives them. On these figures the account costs about 2.4 times an ECDSA account and a fifth of a
+leanSPHINCS one, where the run on the devnet gives 3.2 times and a seventh. Estimates, not measurements:
+no devnet has this text yet.
 
 ## Open questions this raises for the EIP
 
