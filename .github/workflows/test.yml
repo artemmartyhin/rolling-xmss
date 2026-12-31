@@ -161,6 +161,8 @@ jobs:
           path: web/dist
 
   # The page that is served is the one built above, from this commit, and only if every job passed.
+  # Two runs can finish in either order, so a run publishes only while its commit is the newest of main:
+  # otherwise the run of an older commit, finishing last, would put the older page back.
   pages:
     name: Publish the wallet page
     needs: [test, sets, web, frames]
@@ -176,7 +178,17 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
+      - name: Is this commit still the newest of main
+        id: newest
+        run: |
+          head=$(git ls-remote "https://github.com/${{ github.repository }}" refs/heads/main | cut -f1)
+          if [ "$head" = "${{ github.sha }}" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $head: the run of that commit publishes the page"
+          fi
       - id: deployment
+        if: steps.newest.outputs.publish == 'true'
         uses: actions/deploy-pages@v4
 
   frames:
