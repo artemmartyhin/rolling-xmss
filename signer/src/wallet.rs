@@ -46,6 +46,19 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
+/// Where a test makes `save` fail: before the new state replaces the old one, or after it has.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    None,
+    FileSync,
+    DirSync,
+}
+#[cfg(test)]
+thread_local! {
+    static FAULT: std::cell::Cell<Fault> = const { std::cell::Cell::new(Fault::None) };
+}
+
 /// Entry of `signed` that stands for "this leaf may have signed something; nobody knows what".
 pub const UNKNOWN: &str = "unknown";
 
@@ -590,8 +603,16 @@ impl Wallet {
         f.write_all(&serde_json::to_vec_pretty(&out).unwrap())
             .map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        if FAULT.with(|x| x.get()) == Fault::FileSync {
+            return Err("test: the new state did not reach the disk".into());
+        }
         drop(f);
         fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        if FAULT.with(|x| x.get()) == Fault::DirSync {
+            return Err("test: the directory did not reach the disk".into());
+        }
         // The new name lives in the directory, which has to reach the disk too.
         #[cfg(unix)]
         {
@@ -766,6 +787,9 @@ impl Wallet {
     /// Sign `msg`. `chain_nonce` is the account's on-chain transaction number (ignored for a recovery
     /// wallet). The leaf and the randomizer are written to `path` and flushed before the signature is
     /// computed; asking again for the same message reproduces the same signature and spends nothing.
+    /// The state is written and flushed again on that path too: the record may come from a run that
+    /// put it in place and then failed to flush the directory, and a record that can be read is not yet
+    /// one that survives a power cut.
     #[cfg(test)]
     pub fn sign(&mut self, path: &Path, chain_nonce: u64, msg: &H) -> Result<Vec<u8>, String> {
         self.sign_checked(path, chain_nonce, msg, None)
@@ -786,7 +810,7 @@ impl Wallet {
         if self.chain_id.is_some() && self.account.is_none() {
             return Err(NO_ACCOUNT.into());
         }
-        let mut changed = self.sync(chain_nonce)?;
+        self.sync(chain_nonce)?;
         if self.rhos.len() != self.signed.len() {
             return Err(
                 "signed messages and their randomizers do not pair up; refusing to sign from this state".into(),
@@ -825,20 +849,18 @@ impl Wallet {
                     .ok_or("no randomizer found within the cap; this message cannot be signed with this key")?;
                 self.signed.push(hx(msg));
                 self.rhos.push(hx(&rho));
-                (changed, taken) = (true, true);
+                taken = true;
                 (leaf, rho)
             }
         };
-        if changed {
-            if let Err(e) = self.save(path) {
-                // Nothing was released, so the leaf is not spent: forget it again. Otherwise a second
-                // call would find the message "already signed" and hand out a signature with no record.
-                if taken {
-                    self.signed.pop();
-                    self.rhos.pop();
-                }
-                return Err(e);
+        if let Err(e) = self.save(path) {
+            // Nothing was released, so the leaf is not spent: forget it again. Otherwise a second
+            // call would find the message "already signed" and hand out a signature with no record.
+            if taken {
+                self.signed.pop();
+                self.rhos.pop();
             }
+            return Err(e);
         }
         Ok(ts::sign_with_rho(&sk, &seed, self.height, leaf, msg, &rho))
     }
@@ -1244,6 +1266,56 @@ mod tests {
         assert_eq!(r.signed.len(), 0);
     }
 
+    fn fault(f: Fault) {
+        FAULT.with(|x| x.set(f));
+    }
+
+    #[test]
+    fn a_state_that_did_not_reach_the_disk_releases_nothing() {
+        let p = tmp("filesync");
+        let mut w = hot(2);
+        w.save(&p).unwrap();
+        fault(Fault::FileSync);
+        assert!(w.sign(&p, 0, &msg(1)).is_err());
+        fault(Fault::None);
+        // the wallet file was never replaced: a new process finds no one-time key used
+        assert_eq!(Wallet::load(&p).unwrap().signed.len(), 0);
+        assert_eq!(leaf_of(&w.sign(&p, 0, &msg(1)).unwrap()), 0);
+    }
+
+    #[test]
+    fn a_record_that_can_be_read_but_is_not_confirmed_releases_nothing() {
+        let p = tmp("dirsync");
+        let mut w = hot(2);
+        w.save(&p).unwrap();
+        fault(Fault::DirSync);
+        assert!(w.sign(&p, 0, &msg(1)).is_err());
+        // The new state is in place, so a new process reads the record. Nothing says it survives a power
+        // cut: a signature released now could outlive the record of its one-time key.
+        let mut again = Wallet::load(&p).unwrap();
+        assert_eq!(again.signed, vec![hx(&msg(1))]);
+        assert!(again.sign(&p, 0, &msg(1)).is_err());
+        assert!(Wallet::load(&p).unwrap().sign(&p, 0, &msg(1)).is_err());
+        fault(Fault::None);
+        // Once the state can be confirmed the message gets the one-time key the record names, and another
+        // message does not get that one.
+        let mut later = Wallet::load(&p).unwrap();
+        assert_eq!(leaf_of(&later.sign(&p, 0, &msg(2)).unwrap()), 1);
+        assert_eq!(leaf_of(&later.sign(&p, 0, &msg(1)).unwrap()), 0);
+    }
+
+    #[test]
+    fn a_signature_whose_reply_was_lost_is_the_same_after_a_restart() {
+        let p = tmp("lost-reply");
+        let mut w = hot(2);
+        w.save(&p).unwrap();
+        let sent = w.sign(&p, 0, &msg(1)).unwrap();
+        drop(w);
+        let mut again = Wallet::load(&p).unwrap();
+        assert_eq!(again.sign(&p, 0, &msg(1)).unwrap(), sent);
+        assert_eq!(again.signed.len(), 1);
+    }
+
     #[test]
     fn a_transaction_number_beyond_the_key_derivation_is_refused() {
         let p = tmp("far");
@@ -1548,14 +1620,19 @@ mod tests {
         let (sk, ps) = ([7u8; 32], [9u8; ts::SEED_LEN]);
         assert_eq!(w.root(0).unwrap(), ts::root(&sk, &ps, 2, 0));
         assert_eq!(w.root(1).unwrap(), ts::root(&sk, &ps, 2, 1));
-        // the message it had signed comes back with the randomizer on record, and nothing is written
+        // the message it had signed comes back with the randomizer on record
         let rho = unhex::<{ ts::RHO_LEN }>(&w.rhos[0]).unwrap();
         assert_eq!(
             w.sign(&p, 1, &msg(5)).unwrap(),
             ts::sign_with_rho(&sk, &ps, 2, 4, &msg(5), &rho)
         );
-        assert!(fs::read_to_string(&p).unwrap().contains("\"version\": 2"));
-        // a new message rewrites the file in the current format, still without a chain
+        // The state is confirmed on disk before every release, so the file is already in the current
+        // format, still without a chain.
+        let rewritten = Wallet::load(&p).unwrap();
+        assert_eq!(
+            (rewritten.version, rewritten.chain_id, rewritten.signed.len()),
+            (FORMAT_VERSION, None, 1)
+        );
         assert_eq!(leaf_of(&w.sign(&p, 1, &msg(6)).unwrap()), 5);
         let again = Wallet::load(&p).unwrap();
         assert_eq!(
